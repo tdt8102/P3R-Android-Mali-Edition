@@ -5,6 +5,7 @@
 // until the shader side lands. Every transfer op is followed by a full memory barrier: correct, not fast
 #if defined(__ANDROID__)
 #include "vka.h"
+#include "vka_bc.h"
 #include "../nvn/nvn_mtl.h"
 #include "../nvn/nvn_timestamp.h"
 #include "../nvn/nvn_gpu_ts.h"
@@ -1283,6 +1284,27 @@ static void copy_bt(const p_copy_b2t *c, int to_tex) {
     // copies from there. Without it the GPU reads the game's buffer when the submission runs, and a game that writes its next upload into the same staging buffer before then
     // (Persona 3 Reload: its volumetric lightmap brick volumes, B10G11R11 and RGBA8 265x5x5, filled from a staging buffer the game rewrites within 30 frames, DM_VK_B2T_SNAP)
     // fills the volume's first bytes with the next upload's data: a white-green flare or a green tint until the area is loaded again (game README, "Over-bright scene")
+    unsigned pixel = vka_bc_bytes(f);
+    if (pixel) {
+        if (!to_tex || is3d || nz > 64 || span > (256ull << 20)) { VRED_ONCE("G925: unsupported BC readback or volume transfer"); return; }
+        size_t w = c->r.width, h = c->r.height, slice = w * h * pixel;
+        if (w > 16384 || h > 16384 || row < ((w + 3) / 4) * f->bpb || img < row * rows || slice * nz > (256ull << 20)) return;
+        uint8_t *blocks = malloc(span);
+        if (!blocks || !vka_cpu_read_gpu(c->src, span, blocks)) { free(blocks); VRED_ONCE("G925: BC source unavailable"); return; }
+        for (int z = 0; z < nz; z++) {
+            vka_span pixels;
+            if (!vka_scratch(slice, 16, &pixels)) { free(blocks); return; }
+            vka_bc_decode(c->tex->d.format, blocks + z * img, row, pixels.ptr, w, h);
+            VkBufferImageCopy region = {pixels.off, 0, 0, {asp, lv, l0 + (uint32_t)c->r.zoffset + z, 1},
+                {c->r.xoffset, c->r.yoffset, 0}, {(uint32_t)w, (uint32_t)h, 1}};
+            vk.vkCmdCopyBufferToImage(g_cb, pixels.buf, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+        }
+        free(blocks);
+        g_stat_ops++;
+        vka_img_written(im);
+        vka_barrier(g_cb);
+        return;
+    }
     if (to_tex && is3d && span <= (4u << 20)) {
         vka_span ns;
         if (VKA_ENV("DM_VK_B2T_NOW", 1) && vka_scratch(span, 64, &ns) && vka_cpu_read_gpu(c->src, span, ns.ptr)) {

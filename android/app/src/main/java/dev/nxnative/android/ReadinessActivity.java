@@ -122,6 +122,9 @@ public final class ReadinessActivity extends Activity {
                     GpuDriver.env(app, null, env);
                     String v = Native.readiness(Readiness.driverEnv(env));
                     Prefs.rememberFacts(app, d == null ? GpuDriver.SYSTEM : d.dir.getName(), v);   // what the recommended settings match on (Recommend)
+                    if (BuildConfig.DEBUG && v != null) for (String fact : v.split("\n"))
+                        if (fact.startsWith("memory.") || fact.startsWith("gpu.name=") || fact.startsWith("error="))
+                            android.util.Log.i("NxGpuProbe", fact);
                     vulkan = v;
                     probedDriver = drv;
                 }

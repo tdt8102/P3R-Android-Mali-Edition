@@ -45,6 +45,6 @@ public final class MaliDriver {
 
     /** The GPU driver page's hint under Add a driver on a Mali or Immortalis phone */
     static String hint() {
-        return "Games need a PanVK build with placed memory maps, and not every build has them. Check the release notes for your GPU model.";
+        return "Run the readiness check with System first. If shared memory fails, try a compatible PanVK build with placed memory maps.";
     }
 }

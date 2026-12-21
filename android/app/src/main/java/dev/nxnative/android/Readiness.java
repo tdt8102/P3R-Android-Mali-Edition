@@ -145,7 +145,7 @@ final class Readiness {
             seen.add(key);
             if ("1".equals(facts.get("memory.fdAlias")) && compare("1", r.min) >= 0 &&
                     (r.fact.equals("ext.VK_EXT_map_memory_placed") || r.fact.equals("feature.memoryMapPlaced") || r.fact.equals("ext.VK_KHR_map_memory2"))) {
-                out.add(new Check(r.title, Status.PASS, "Guest-address memory is available through a tested exported-memory alias (memory.fdAlias=1).", null));
+                out.add(new Check(r.title, Status.PASS, "Guest-address memory is available through a tested shared-memory alias. " + facts.getOrDefault("memory.fdAliasProbe", ""), null));
                 continue;
             }
             // PEANUTS begin: advertised placed maps that fail a real guest-buffer remap are unusable (#47).

@@ -2088,6 +2088,20 @@ static int stage_writes(const vka_dstate *d, int st, const vka_shader *sh, const
             int tm = VKA_ENV("DM_VK_TBUF", 1), tb = tm && !(storage && tm == 2);   // PEANUTS: upstream's switch holds for this fork's view too (0: none bound, 2: none written)
             VkBufferView bv = tb && (r[i].what == VKA_R_TBUF || r[i].what == VKA_R_IMG) && r[i].tid ? tbuf_view(sh, r[i].tid, &r[i], storage) : VK_NULL_HANDLE;   // PEANUTS
             if (!bv && (r[i].what == VKA_R_TBUF || r[i].what == VKA_R_TEX || r[i].what == VKA_R_IMG) && r[i].tid) bv = vka_tbuf_view(r[i].tid, storage);
+            // G925 has no nullDescriptor. Match the zero/sink fallback for ordinary buffers.
+            if (!bv && !V.null_desc && V.props.vendorID == 0x13b5 && strstr(V.props.deviceName, "G925") && statics()) {
+                static VkBufferView empty[2][3];
+                int kind = r[i].dim & DMSH_VK_DIM_SINT ? 2 : r[i].dim & DMSH_VK_DIM_UINT ? 1 : 0;
+                VkBufferView *slot = &empty[storage][kind];
+                if (!*slot) {
+                    const vka_span *span = storage ? &g_sink : &g_zero;
+                    VkFormat fmt = kind == 2 ? VK_FORMAT_R32_SINT : kind == 1 ? VK_FORMAT_R32_UINT : VK_FORMAT_R32_SFLOAT;
+                    VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, .buffer = span->buf, .format = fmt,
+                        .offset = span->off, .range = 65536};
+                    if (vk.vkCreateBufferView(V.dev, &ci, NULL, slot)) *slot = VK_NULL_HANDLE;
+                }
+                bv = *slot;
+            }
             if (!bv && !V.null_desc) { VRED_ONCE("an unbound texel buffer and no null descriptors: the draw is skipped"); g_skip_dev[VKS_FEATURE]++; return 0; }
             g_w.bv[k] = bv; w->pTexelBufferView = &g_w.bv[k];
             break; }

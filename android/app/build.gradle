@@ -546,7 +546,11 @@ android {
         if (nxApp == 'peanuts') { release { res.srcDirs += 'src/peanuts/res' }; debug { res.srcDirs += 'src/peanuts/res' } }   // PEANUTS: peanut icon/background overlay (a build type's res overrides main's by name)
         // The service and its permissions, merged over the main manifest (a build type's manifest is an overlay)
         release { manifest.srcFile 'src/ondevice/AndroidManifest.xml' }
-        debug { manifest.srcFile 'src/ondevice/AndroidManifest.xml' }
+        debug {
+            manifest.srcFile 'src/ondevice/AndroidManifest.xml'
+            // Optional Khronos Android binaries for DM_VK_VALIDATE=1 on a test device.
+            if (project.hasProperty('nxValidationDir')) jniLibs.srcDir(project.property('nxValidationDir'))
+        }
     }
     signingConfigs {
         if (nxRelease) live { storeFile file(signStore); storePassword signPass; keyAlias signAlias; keyPassword signPass }

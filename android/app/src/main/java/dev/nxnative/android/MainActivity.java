@@ -64,6 +64,11 @@ public final class MainActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (BuildConfig.DEBUG && saved == null && "dev.nxnative.CHECK_GPU".equals(getIntent().getAction())) {
+            startActivity(new Intent(this, ReadinessActivity.class));
+            finish();
+            return;
+        }
         Prefs.dropXboxSwap(this);   // PEANUTS: Xbox button label swap removed
         if (saved != null) settingsPage = saved.getBoolean("settings");
         if (saved != null && saved.getString("game_settings") != null)   // a fold or unfold makes the activity again: the game's settings page stays open

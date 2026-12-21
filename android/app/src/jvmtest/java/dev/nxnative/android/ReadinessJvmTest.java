@@ -64,6 +64,13 @@ public final class ReadinessJvmTest {
         check(Readiness.any(brokenMaps, Readiness.Status.FAIL) && brokenMaps.stream().anyMatch(c -> c.status == Readiness.Status.FAIL && c.message.contains("remap test failed")), "advertised but unusable maps fail");
         List<Readiness.Check> aliasMaps = Readiness.evaluate(Readiness.merge(all + "memory.placedUsable=0\nmemory.fdAlias=1\n", 14.66, 36), rows);
         check(!Readiness.any(aliasMaps, Readiness.Status.FAIL), "tested exported alias rescues failed placed maps");
+        String arm = all.replace("ext.VK_EXT_map_memory_placed=1", "ext.VK_EXT_external_memory_dma_buf=1")
+                        .replace("feature.memoryMapPlaced=1", "memory.placedUsable=0");
+        check(Readiness.any(Readiness.evaluate(Readiness.merge(arm + "memory.fdAlias=0\n", 11, 36), List.of()), Readiness.Status.FAIL),
+                "DMA-BUF extension alone cannot replace a failed probe");
+        List<Readiness.Check> dma = Readiness.evaluate(Readiness.merge(arm + "memory.fdAlias=1\nmemory.fdAliasProbe=DMA_BUF: passed CPU-GPU-CPU copy\n", 11, 36), List.of());
+        check(!Readiness.any(dma, Readiness.Status.FAIL) && dma.stream().anyMatch(c -> c.message.contains("DMA_BUF: passed")),
+                "tested DMA-BUF path is accepted and reported");
         // PEANUTS end
         check(Readiness.summary("0123456789ABCDEF", f, l).startsWith("[readiness] 0123456789ABCDEF: PASS; Test GPU, Vulkan 1.4.295; driver Test driver (v1 = one), driver ID 8"), "summary " + Readiness.summary("0123456789ABCDEF", f, l));
 

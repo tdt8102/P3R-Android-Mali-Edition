@@ -233,6 +233,8 @@ int vka_static(VkDeviceSize n, VkDeviceSize align, vka_span *out) {
         stblk b = {0}; b.size = n > (4u << 20) ? (n + 0xFFFF) & ~(VkDeviceSize)0xFFFF : 4u << 20;
         VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = b.size, .usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
                                  VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT};
+        if (V.props.vendorID == 0x13b5 && strstr(V.props.deviceName, "G925"))
+            bi.usage |= VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT;
         VkMemoryRequirements mr; void *p = NULL; uint32_t t = UINT32_MAX;
         if (!vk.vkCreateBuffer(V.dev, &bi, NULL, &b.buf)) {
             vk.vkGetBufferMemoryRequirements(V.dev, b.buf, &mr);

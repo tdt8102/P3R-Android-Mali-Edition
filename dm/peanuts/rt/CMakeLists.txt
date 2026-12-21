@@ -84,6 +84,10 @@ set(PNRT_LIFTED
   mods/mod_user_source.cpp
 )
 
+if(ANDROID)
+  # Also used by the Mali texture upload path, including in debug APKs.
+  set_source_files_properties(${PNRT_THIRD_PARTY}/bc_decoder/bc_decoder.cpp PROPERTIES COMPILE_OPTIONS "-O3")
+endif()
 add_library(peanuts_rt STATIC
   ${PNRT_LIFTED}
   mods/pnrt_stubs.cpp
