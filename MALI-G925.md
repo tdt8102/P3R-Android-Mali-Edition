@@ -1,8 +1,8 @@
 # P3R on Arm Immortalis G925
 
-## Experimental checkpoint — test 7
+## Experimental checkpoint — test 8
 
-**The game is not playable yet.** The Android overlay appears over a black surface. Frame counters alone do not establish that rendering works.
+**Startup UI and intro movie confirmed. Gameplay is unverified.** A default run later crashed inside the stock Mali driver. Frame counters alone do not establish that rendering works.
 
 Based on bdc6cf3. Tested on iQOO Z10 Turbo+ (V2507A), Android 16, 12 GB, 4 KiB pages, stock Arm r49p1, Vulkan 1.3.278. Title 040091C0232EE000 v262144, main build d6c415c3d1ff71490b10784f46ec5c2a. No Turnip or PanVK test. Separate debug application ID com.tdt8102.p3rmali, app-specific external storage, no broad storage grant needed for the test.
 
@@ -34,8 +34,18 @@ VVL is the Khronos Android binary directory containing arm64-v8a/libVkLayer_khro
 - The ARM64 synthetic module tests in dm/gfx/vk_android/tests/test_g925_spv.c passed on the phone. All four Android readiness tests passed. Gradle assembleDebug and APK signature verification passed.
 - The test 7 validation capture confirmed the layer was active and contained no VUID errors. Both validation and default runs showed touch controls over black and repeated Mali GROUP_ERROR_FATAL (sideband 0xc3fc00, statuses including 0xd002c1 and 0x2d002c1). DM_VK_SHUFFLE_LDS=1 also reproduced GPU errors. No playable output confirmed.
 
+## Test 8 — compute descriptor bounds
+
+- On test 7, skipping just the first two suspect keys still produced GROUP_ERROR_FATAL. Running only 1e6f53a885fbc21a or only 5cecbd1ffd725ad8 among the twelve logged compute keys reproduced the error separately. Disabling push descriptors or the UBO storage image rewrite did not clear it.
+- The G925 module adapter now checks direct compute access chains for set 1 bindings 0 and 1 with signed 32-bit bitcast indices. It compares indices as unsigned values and selects slot zero on overflow. The translated texture handle permits 20 bits, but the device table has 401376 slots. The translated sampler array has 4096 entries. Other index forms are outside this pass. The exact faulting index has not been measured.
+- Leave DM_VK_ARM_POOL_ZERO unset. Diagnostic bits 1 and 2 force texture and sampler indices respectively to zero. The successful run used diagnostic 0, default seeded descriptors and no dispatch skips.
+- ARM64 synthetic tests, assembleDebug and signature verification passed. With validation active the device displayed the online features prompt within about a minute. No GROUP_ERROR_FATAL or VUID messages were observed through frame 1924. Initial black frames are still visible. The online prompt was left unanswered.
+- Default launch without per-game overrides passed frame 2276 without the previous group error but exited with SIGSEGV reading 0x18 in libGLES_mali.so+0x1f81700 while more pipelines were being built. This is a separate symptom. The validation run was stopped at the prompt before reaching this point.
+
+- With push descriptors and asynchronous PSO/CS creation disabled, the same UI artifacts remained. The movie displayed after the user advanced. Skipping it reproduced the same SIGSEGV after frame 7285. The Android crash stack points to the Mali compiler, called by fp_cgp and full_pipeline (vka_pso.c:666 in test 8). No dispatch skips were active.
+
 ## Next debugging steps
 
-1. Trace resource ranges and synchronization for the earliest compute submissions. The first logged fault followed dispatches 4831dc58d11b7dd1, 64ecb40cfb67079c and d2d0c782127bae23. Asynchronous reporting prevents identifying the failing command from order alone.
-2. Compare imported memory visibility and storage view ranges, check dynamic descriptor indices against the reduced table and investigate the disabled buffer-to-texture mirror. Keep dispatch skips diagnostic only.
-3. Check actual game frames and audio beyond startup. Keep APKs, device logs, driver binaries and game data out of Git.
+1. Isolate the driver crash around the transition from startup UI to the intro movie. Compare pipeline compilation traces, descriptor paths and device logs. Do not infer the faulting pipeline solely from the last logged key.
+2. Verify the prompt, intro, menu, audio and an actual scene separately. Check the texture artifacts around the prompt, including BC decoding and image views.
+3. Keep dispatch skips diagnostic only. Keep APKs, logs, screenshots, driver binaries and game data out of Git.

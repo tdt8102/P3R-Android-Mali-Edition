@@ -267,6 +267,16 @@ static VkResult VKAPI_CALL csm_arm(VkDevice d, const VkShaderModuleCreateInfo *c
     vka_tex_bindless_ready();
     size_t words = ci->codeSize / 4;
     uint32_t *out = g925_module(ci->pCode, &words, vka_bindless_tex_slots());
+    unsigned guards = 0;
+    unsigned diagnostic = VKA_ENV("DM_VK_ARM_POOL_ZERO", 0);
+    uint32_t *safe = g925_compute_indices(out ? out : ci->pCode, &words, vka_bindless_tex_slots(), diagnostic, &guards);
+    if (safe) {
+        static _Atomic unsigned logged;
+        if (atomic_fetch_add(&logged, 1) < 8)
+            VLOG("G925: guarded %u compute pool indices (diagnostic %u)", guards, diagnostic);
+        free(out);
+        out = safe;
+    }
     if (!out) return g_arm_create(d, ci, a, m);
     VkShaderModuleCreateInfo fixed = *ci;
     fixed.codeSize = words * 4;

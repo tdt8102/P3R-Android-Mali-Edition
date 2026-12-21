@@ -107,3 +107,77 @@ done:
     free(ids);
     return out;
 }
+
+// Bound the translator's signed 32-bit pool indices before descriptor lookup.
+// The guest masks texture handles to 20 bits even on smaller device tables.
+// Diagnostic bits force sampled images (1) or samplers (2) to the seeded slot.
+static uint32_t *g925_compute_indices(const uint32_t *src, size_t *count, uint32_t slots,
+                                      unsigned diagnostic, unsigned *guards) {
+    size_t n = *count, start = 0, sites = 0;
+    if (n < 5 || src[0] != 0x07230203 || !slots || !src[3] || src[3] > 1048576) return NULL;
+    uint32_t bound = src[3], boolean = 0, integer = 0;
+    int compute = 0;
+    for (size_t i = 5; i < n;) {
+        const uint32_t *p = src + i;
+        unsigned len = p[0] >> 16, op = p[0] & 65535;
+        if (!len || len > n - i) return NULL;
+        if (op == 15 && len >= 4 && p[1] == 5) compute = 1;
+        if (op == 20 && len == 2) boolean = p[1];
+        if (op == 21 && len == 4 && p[2] == 32 && p[3] == 1) integer = p[1];
+        if (op == 54 && !start) start = i;
+        i += len;
+    }
+    if (!compute || !start || !integer || !boolean) return NULL;
+    unsigned char *flags = calloc(bound, 1);
+    if (!flags) return NULL;
+    uint32_t *out = NULL;
+    for (size_t i = 5; i < n; i += src[i] >> 16) {
+        const uint32_t *p = src + i;
+        unsigned len = p[0] >> 16, op = p[0] & 65535;
+        if (op == 71 && len == 4 && p[1] < bound) {
+            if (p[2] == 34 && p[3] == 1) flags[p[1]] |= 4;
+            if (p[2] == 33 && p[3] < 2) flags[p[1]] |= 1u << p[3];
+        }
+        if (op == 124 && len == 4 && p[1] == integer && p[2] < bound) flags[p[2]] |= 8;
+        if ((op == 65 || op == 66) && len == 5 && i >= start &&
+            p[2] < bound && p[3] < bound && p[4] < bound &&
+            (flags[p[3]] == 5 || flags[p[3]] == 6) && (flags[p[4]] & 8)) {
+            flags[p[2]] = flags[p[3]] & 3;
+            sites++;
+        }
+    }
+    if (!sites || bound + 3 + sites * 2 > 0x3fffff) goto done;
+    out = malloc((n + 12 + sites * 11) * sizeof(*out));
+    if (!out) goto done;
+    memcpy(out, src, start * sizeof(*out));
+    size_t j = start;
+    uint32_t id = bound;
+    const uint32_t limits[] = {0, slots, 4096};
+    for (unsigned k = 0; k < 3; ++k) {
+        out[j++] = (4u << 16) | 43;
+        out[j++] = integer;
+        out[j++] = id++;
+        out[j++] = limits[k];
+    }
+    for (size_t i = start; i < n; i += src[i] >> 16) {
+        const uint32_t *p = src + i;
+        unsigned len = p[0] >> 16, op = p[0] & 65535;
+        unsigned kind = (op == 65 || op == 66) && len == 5 && p[2] < bound ? flags[p[2]] : 0;
+        if (kind == 1 || kind == 2) {
+            uint32_t ok = id++, safe = id++;
+            uint32_t check[] = {(5u << 16) | 176, boolean, ok, p[4], bound + kind,
+                                (6u << 16) | 169, integer, safe, ok, p[4], bound};
+            memcpy(out + j, check, sizeof check);
+            j += 11;
+            memcpy(out + j, p, len * sizeof(*out));
+            out[j + 4] = (diagnostic & kind) ? bound : safe;
+        } else memcpy(out + j, p, len * sizeof(*out));
+        j += len;
+    }
+    out[3] = id;
+    *count = j;
+    *guards = (unsigned)sites;
+done:
+    free(flags);
+    return out;
+}

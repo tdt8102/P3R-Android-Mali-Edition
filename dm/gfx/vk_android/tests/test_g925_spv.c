@@ -66,6 +66,28 @@ int main(void) {
     n = before;
     legacy[11] = 2; // Block instead of BufferBlock
     assert(!g925_module(legacy, &n, 400000));
+    uint32_t cs[] = {
+        0x07230203, 0x10500, 0, 20, 0, OP(4,15), 5, 1, 0,
+        OP(4,71), 6, 34, 1, OP(4,71), 6, 33, 0,
+        OP(4,71), 7, 34, 1, OP(4,71), 7, 33, 1,
+        OP(2,20), 2, OP(4,21), 3, 32, 1, OP(5,54), 4, 1, 0, 5,
+        OP(4,124), 3, 8, 9, OP(5,65), 10, 11, 6, 8,
+        OP(5,65), 10, 12, 7, 8, OP(5,65), 10, 13, 14, 8
+    };
+    unsigned guards = 0;
+    before = n = sizeof(cs) / 4;
+    fixed = g925_compute_indices(cs, &n, 401376, 0, &guards);
+    assert(fixed && guards == 2 && n == before + 34 && fixed[3] == 27);
+    assert(fixed[38] == 401376 && fixed[42] == 4096);
+    assert(fixed[n-22] == 24 && fixed[n-6] == 26 && fixed[n-1] == 8);
+    free(fixed);
+    n = before;
+    fixed = g925_compute_indices(cs, &n, 401376, 1, &guards);
+    assert(fixed && fixed[n-22] == 20 && fixed[n-6] == 26);
+    free(fixed);
+    n = before;
+    cs[6] = 0;
+    assert(!g925_compute_indices(cs, &n, 401376, 0, &guards));
     puts("G925 module checks passed");
     return 0;
 }
