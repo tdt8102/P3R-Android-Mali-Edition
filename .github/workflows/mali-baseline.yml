@@ -1,0 +1,38 @@
+name: Mali launcher baseline
+on:
+  workflow_dispatch:
+  push:
+    branches: [mali/development, 'mali/phase-*']
+permissions:
+  contents: read
+jobs:
+  launcher:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'ndk;28.2.13676358' 'cmake;3.22.1'
+      - run: python3 -m pip install fonttools==4.69.1
+      - run: scripts/mali-baseline.sh
+      - name: Verify launcher
+        working-directory: android/app/build/outputs/apk/debug
+        run: |
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify nxnative-debug.apk
+          "$tools/aapt" dump badging nxnative-debug.apk > badging.txt
+          grep -F "package: name='com.p3r.mali.dev'" badging.txt
+          grep -F "application-label:'P3R Mali Dev'" badging.txt
+          unzip -Z1 nxnative-debug.apk > entries.txt
+          grep 'nintendo_ext.ttf$' entries.txt
+          sha256sum nxnative-debug.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mali-launcher-fake
+          path: |
+            android/app/build/outputs/apk/debug/nxnative-debug.apk
+            android/app/build/outputs/apk/debug/SHA256SUMS
