@@ -115,3 +115,7 @@ upstream edit rows are needed for new changes. Leave the `PEANUTS` comments alre
   fact about the engine, or `PEANUTS.md`'s status log
   if it's Peanuts-specific and not yet stable enough for its own doc section.
 - Don't repeat a finding in two places — link to it.
+
+## Mali Edition
+
+Read CONTRIBUTING.md and docs/CURRENT_STATUS.md first. Work on mali/development or mali/phase-XX. Keep readiness intact. Never auto-install Turnip on Mali. Build with scripts/mali-baseline.sh after changes and record hardware evidence separately. Update docs/CURRENT_STATUS.md at each phase. No game data, keys, extracted shaders or private logs in Git.
