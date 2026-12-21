@@ -1,0 +1,23 @@
+plugins {
+    id 'com.android.application' version '8.13.2'
+}
+android {
+    namespace 'com.p3r.mali.diagnostics'
+    compileSdk 36
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    ndkVersion '28.2.13676358'
+    defaultConfig {
+        applicationId 'com.p3r.mali.diagnostics'
+        minSdk 31
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    externalNativeBuild {
+        cmake { path 'CMakeLists.txt'; version '3.22.1' }
+    }
+}

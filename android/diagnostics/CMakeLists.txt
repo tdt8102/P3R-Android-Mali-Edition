@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.22)
+project(diagnostics C)
+add_library(probe SHARED probe.c)
+target_include_directories(probe PRIVATE ../../dm/third_party/vulkan-headers/include ../../dm)
+target_link_libraries(probe vulkan)
+target_compile_options(probe PRIVATE -Wall -Werror -Wno-unused-function)
