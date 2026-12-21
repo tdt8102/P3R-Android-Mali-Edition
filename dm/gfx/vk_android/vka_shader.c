@@ -732,6 +732,31 @@ static int terrain_normal_centroid(uint32_t **words, size_t *bytes) {
     }
     return 0;
 }
+VkShaderModule vka_g925_depth_module(vka_shader *s, uint32_t u, uint32_t si) {
+    char err[256];
+    const dmsh_vk_module *m = vka_shlib_module(s->lib, s->e, DMSH_VK_MOD_BASE);
+    size_t nb = 0;
+    uint32_t *w = m ? lib_words(s->lib, s->e, m, &nb, err, sizeof err) : NULL;
+    if (!w) return VK_NULL_HANDLE;
+    size_t words = g925_strip_padding(w, nb / 4);
+    if (!words) { free(w); return VK_NULL_HANDLE; }
+    nb = words * 4;
+    prep_words(s->e, s->key, &w, &nb);
+    if (u || si) {
+        size_t on = 0;
+        uint32_t *typed = vka_spv_vin_retype(w, nb / 4, u, si, &on, err, sizeof err);
+        free(w);
+        if (!typed) return VK_NULL_HANDLE;
+        w = typed;
+        nb = on * 4;
+    }
+    VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = nb, .pCode = w};
+    VkShaderModule mod = VK_NULL_HANDLE;
+    VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod);
+    free(w);
+    return r ? VK_NULL_HANDLE : mod;
+}
+
 static VkShaderModule spv_module(const vka_shlib *L, const dmsh_vk_entry *e, const dmsh_vk_module *m, uint64_t key, const char **why, char *err, size_t errn, uint8_t *fcomp, int variant) {
     size_t nb = 0; uint32_t *w = lib_words(L, e, m, &nb, err, errn);
     if (!w) { *why = err; return VK_NULL_HANDLE; }

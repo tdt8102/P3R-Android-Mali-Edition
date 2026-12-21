@@ -88,6 +88,19 @@ int main(void) {
     n = before;
     cs[6] = 0;
     assert(!g925_compute_indices(cs, &n, 401376, 0, &guards));
+    uint32_t depth[] = {
+        0x07230203, 0x10500, 0, 12, 0, OP(7,15), 0, 1, 0x6e69616d, 0, 4, 5,
+        OP(4,5), 5, 0x705f6d64, 0x306461, OP(4,71), 5, 30, 0,
+        OP(4,59), 2, 4, 3, OP(4,59), 2, 5, 3, OP(3,62), 5, 7, OP(3,62), 4, 7
+    };
+    n = sizeof(depth) / 4;
+    depth[29] = 4;
+    depth[30] = 5;
+    assert(!g925_strip_padding(depth, n)); // unexpected use as a value
+    depth[29] = 5;
+    depth[30] = 7;
+    assert(g925_strip_padding(depth, n) == 18);
+    assert(depth[5] == OP(6,15) && depth[10] == 4 && depth[16] == 4);
     puts("G925 module checks passed");
     return 0;
 }

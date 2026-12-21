@@ -181,3 +181,51 @@ done:
     free(flags);
     return out;
 }
+
+// Drop translator-only varyings from a vertex-only pass. Preserve all built-ins.
+// Reject unfamiliar references rather than leaving dangling IDs.
+static size_t g925_strip_padding(uint32_t *w, size_t n) {
+    if (n < 5 || w[0] != 0x07230203 || !w[3] || w[3] > 1048576) return 0;
+    unsigned char *pad = calloc(w[3], 1);
+    if (!pad) return 0;
+    size_t names = 0, vars = 0, entries = 0, result = 0;
+    for (size_t i = 5; i < n; i += w[i] >> 16) {
+        uint32_t *p = w + i;
+        unsigned len = p[0] >> 16, op = p[0] & 65535;
+        if (!len || len > n - i) goto done;
+        if (op == 5 && len >= 4 && p[1] < w[3] && !memcmp(p + 2, "dm_pad", 6)) {
+            pad[p[1]] = 1;
+            names++;
+        }
+    }
+    if (!names) goto done;
+    for (size_t i = 5; i < n; i += w[i] >> 16) {
+        uint32_t *p = w + i;
+        unsigned len = p[0] >> 16, op = p[0] & 65535;
+        for (unsigned k = 1; k < len; ++k) if (p[k] < w[3] && pad[p[k]]) {
+            if (op == 59 && k == 2 && len == 4 && p[3] == 3) vars++;
+            else if (op == 15 && k >= 5 && p[1] == 0 && p[3] == 0x6e69616d && !p[4]) entries++;
+            else if (k != 1 || (op != 5 && op != 71 && op != 62)) goto done;
+        }
+    }
+    if (names != vars || names != entries) goto done;
+    result = 5;
+    for (size_t i = 5; i < n;) {
+        uint32_t *p = w + i;
+        unsigned len = p[0] >> 16, op = p[0] & 65535;
+        unsigned k = op == 59 ? 2 : (op == 5 || op == 71 || op == 62) ? 1 : 0;
+        if (op == 15) {
+            size_t begin = result;
+            for (unsigned j = 0; j < len; ++j)
+                if (j < 5 || p[j] >= w[3] || !pad[p[j]]) w[result++] = p[j];
+            w[begin] = ((uint32_t)(result - begin) << 16) | 15;
+        } else if (!k || k >= len || p[k] >= w[3] || !pad[p[k]]) {
+            memmove(w + result, p, len * sizeof(*p));
+            result += len;
+        }
+        i += len;
+    }
+done:
+    free(pad);
+    return result;
+}

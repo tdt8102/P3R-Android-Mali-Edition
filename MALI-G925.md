@@ -1,8 +1,8 @@
 # P3R on Arm Immortalis G925
 
-## Experimental checkpoint — test 8
+## Experimental checkpoint — test 12
 
-**Startup UI and intro movie confirmed. Gameplay is unverified.** A default run later crashed inside the stock Mali driver. Frame counters alone do not establish that rendering works.
+**Startup UI and intro movie confirmed. Gameplay is unverified.** The stock Mali driver crashes when building the first vertex-only pipeline after skipping the intro. Corrupt rectangles remain around the network prompt. Frame counters alone do not establish that rendering works.
 
 Based on bdc6cf3. Tested on iQOO Z10 Turbo+ (V2507A), Android 16, 12 GB, 4 KiB pages, stock Arm r49p1, Vulkan 1.3.278. Title 040091C0232EE000 v262144, main build d6c415c3d1ff71490b10784f46ec5c2a. No Turnip or PanVK test. Separate debug application ID com.tdt8102.p3rmali, app-specific external storage, no broad storage grant needed for the test.
 
@@ -44,8 +44,18 @@ VVL is the Khronos Android binary directory containing arm64-v8a/libVkLayer_khro
 
 - With push descriptors and asynchronous PSO/CS creation disabled, the same UI artifacts remained. The movie displayed after the user advanced. Skipping it reproduced the same SIGSEGV after frame 7285. The Android crash stack points to the Mali compiler, called by fp_cgp and full_pipeline (vka_pso.c:666 in test 8). No dispatch skips were active.
 
+## Tests 9–12 — intro transition
+
+- Test 9 traced full graphics pipeline calls. Requesting disabled optimization did not help. Immediately after movie stop, the call for vertex key 412926ba4ed72e81 with no fragment stage did not return. The same driver PC and 0x18 read fault recurred. DM_VK_ARM_NO_OPT is off again in test 10.
+- Test 10 supplies an empty fragment shader when building a vertex-only full graphics pipeline on G925. The temporary create info retains depth/stencil state, masks color writes and counts both stages in creation feedback. The embedded shader passed Android NDK spirv-val for Vulkan 1.3. It still crashed on vertex key 9c1b390dfc48b569. The empty fragment experiment was removed in test 11.
+- Test 11 removes unused dm_pad outputs from the base vertex module only for vertex-only full graphics pipelines on G925. Both affected shader keys contained eight such outputs. The original module is kept for other draws. DM_VK_ARM_DEPTH_TRIM=0 disables this path. Synthetic ARM64 tests include a rejected unexpected reference and preservation of other outputs.
+- Test 11 reproduced the crash with both dynamic and static vertex input state. Neither failing call logged a trimmed base module. Test 12 also handles integer vertex input variants by replaying their input conversion after trimming. Its trace records the input masks and whether trimming actually ran.
+- Test settings for the cutscene comparison were DM_VK_ARM_TRACE=1, DM_VK_PSO_ASYNC=0, DM_VK_CS_ASYNC=0 and DM_VK_PUSH_DESC=0. No compute dispatches were deliberately omitted.
+
+- Test 12 reproduced SIGSEGV at libGLES_mali.so+0x1f81700 reading address 0x18 just after movie Stop. The trace for 412926ba4ed72e81 was stages=1 vin=2/0 trimmed=1. The change was exercised and did not resolve the compiler fault. No GROUP_ERROR_FATAL occurred in this capture. The APK was installed and the temporary override file removed after testing.
+
 ## Next debugging steps
 
-1. Isolate the driver crash around the transition from startup UI to the intro movie. Compare pipeline compilation traces, descriptor paths and device logs. Do not infer the faulting pipeline solely from the last logged key.
+1. Reproduce the failure in a small offscreen Vulkan test with synthetic vertex-only SPIR-V. Compare integer vertex input conversion, the unused built-in outputs and specialization constants. The empty fragment, static vertex input, disabled optimization and padding tests did not fix the crash. No depth passes should be silently dropped.
 2. Verify the prompt, intro, menu, audio and an actual scene separately. Check the texture artifacts around the prompt, including BC decoding and image views.
 3. Keep dispatch skips diagnostic only. Keep APKs, logs, screenshots, driver binaries and game data out of Git.

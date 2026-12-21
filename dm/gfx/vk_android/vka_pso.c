@@ -431,6 +431,7 @@ static kmap g_gfx = {.klen = sizeof(gkey_full)};
 static pthread_cond_t g_busy_cv = PTHREAD_COND_INITIALIZER;
 // The create info of a graphics pipeline, built in place (its members point at one another): the whole pipeline and each stage library take their parts from it
 typedef struct {
+    uint32_t depth_u, depth_s;
     VkPipelineShaderStageCreateInfo ss[5]; uint32_t ns; VkPipelineShaderStageRequiredSubgroupSizeCreateInfo rsg[5];
     VkBool32 gl_true; uint32_t afunc; VkSpecializationMapEntry me, ae; VkSpecializationInfo spec, aspec;
     VkVertexInputBindingDescription vb[33]; VkVertexInputAttributeDescription va[32]; VkVertexInputBindingDivisorDescription vd[33];
@@ -460,6 +461,7 @@ static void fout_masks(const vka_shader *fs, const vka_gkey *k, uint32_t *um, ui
 static int pstate_fill(pstate *P, vka_shader *const sh[VKA_NSTAGE], const vka_layout *lay, const vka_gkey *k) {
     memset(P, 0, sizeof *P);
     memcpy(P->sh, sh, sizeof P->sh);
+    P->depth_u = k->vin_u; P->depth_s = k->vin_s;
     // Stages: vertex, tess control, tess evaluation, geometry, fragment; the GL depth constant on the last of the first four. A mesh pipeline (NVN2 task and mesh programs,
     // nvnCommandBufferDrawMeshTasks): task (optional), mesh, fragment, the GL depth constant on the mesh stage; it has no vertex input or input assembly state
     static const int ovtx[5] = {0, 3, 4, 2, 1}, omesh[5] = {6, 7, 1, -1, -1};
@@ -663,7 +665,37 @@ static VkPipeline full_pipeline(pstate *P, vka_shader *const sh[VKA_NSTAGE], con
     VkPipeline p = VK_NULL_HANDLE;
     const vka_shader *pre0 = P->mesh ? sh[7] : sh[0];
     int bslot = build_begin("whole graphics pipeline", pre0 ? pre0->key : 0, sh[1] ? sh[1]->key : 0);
-    VkResult r = vk.vkCreateGraphicsPipelines(V.dev, g_pc, 1, &P->ci, NULL, &p);
+    // Stock G925 r49p1 faults in the graphics compiler after the opening movie.
+    // Keep the cached pipeline state intact and allow a per-run comparison.
+    VkGraphicsPipelineCreateInfo ci = P->ci;
+    VkShaderModule depth_vs = VK_NULL_HANDLE;
+    VkPipelineShaderStageCreateInfo depth_stage;
+    int arm_trace = 0;
+    if (V.props.vendorID == 0x13b5 && strstr(V.props.deviceName, "G925")) {
+        if (ci.stageCount == 1 && ci.pStages[0].stage == VK_SHADER_STAGE_VERTEX_BIT &&
+            sh[0] && !sh[1] && VKA_ENV("DM_VK_ARM_DEPTH_TRIM", 1) &&
+            ci.pStages[0].module == ((P->depth_u || P->depth_s)
+                ? vka_shader_vin_module(sh[0], P->depth_u, P->depth_s)
+                : vka_shader_module(sh[0], DMSH_VK_MOD_BASE))) {
+            depth_vs = vka_g925_depth_module(sh[0], P->depth_u, P->depth_s);
+            if (depth_vs) {
+                depth_stage = ci.pStages[0];
+                depth_stage.module = depth_vs;
+                ci.pStages = &depth_stage;
+                VLOG("G925 trimmed vertex padding vs=%016llx", (unsigned long long)pre0->key);
+            }
+        }
+        if (VKA_ENV("DM_VK_ARM_NO_OPT", 0)) ci.flags |= VK_PIPELINE_CREATE_DISABLE_OPTIMIZATION_BIT;
+        arm_trace = VKA_ENV("DM_VK_ARM_TRACE", 0);
+        if (arm_trace && !sh[1]) VLOG("G925 depth stages=%u vin=%x/%x trimmed=%d", ci.stageCount,
+                                        P->depth_u, P->depth_s, depth_vs != VK_NULL_HANDLE);
+        if (arm_trace) VLOG("G925 pipeline begin slot=%d vs=%016llx fs=%016llx flags=%#x",
+                            bslot, (unsigned long long)(pre0 ? pre0->key : 0),
+                            (unsigned long long)(sh[1] ? sh[1]->key : 0), ci.flags);
+    }
+    VkResult r = vk.vkCreateGraphicsPipelines(V.dev, g_pc, 1, &ci, NULL, &p);
+    if (depth_vs) vk.vkDestroyShaderModule(V.dev, depth_vs, NULL);
+    if (arm_trace) VLOG("G925 pipeline end slot=%d result=%d", bslot, r);
     build_end(bslot);
     P->ci.pNext = fbi.pNext;
     uint64_t dns = now_ns() - t0; double ms_ = dns / 1e6;
