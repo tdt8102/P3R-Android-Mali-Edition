@@ -260,6 +260,22 @@ static PFN_vkCreateShaderModule g_csm_next; static PFN_vkDestroyShaderModule g_d
 typedef struct { VkShaderModule early, late; int kind; } pfb_twin;
 static pfb_twin *g_tw; static size_t g_ntw, g_twcap; static pthread_mutex_t g_twmu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic uint64_t g_pfb_mods, g_pfb_sites, g_pfb_early, g_pfb_blind;
+#include "vka_g925_spv.h"
+static PFN_vkCreateShaderModule g_arm_create;
+static VkResult VKAPI_CALL csm_arm(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
+    if (!ci || !ci->pCode || ci->codeSize < 20 || ci->codeSize % 4) return g_arm_create(d, ci, a, m);
+    vka_tex_bindless_ready();
+    size_t words = ci->codeSize / 4;
+    uint32_t *out = g925_module(ci->pCode, &words, vka_bindless_tex_slots());
+    if (!out) return g_arm_create(d, ci, a, m);
+    VkShaderModuleCreateInfo fixed = *ci;
+    fixed.codeSize = words * 4;
+    fixed.pCode = out;
+    VkResult result = g_arm_create(d, &fixed, a, m);
+    free(out);
+    return result;
+}
+
 static VkResult VKAPI_CALL csm_pfb(VkDevice d, const VkShaderModuleCreateInfo *ci, const VkAllocationCallbacks *a, VkShaderModule *m) {
     unsigned fl = vka_tex_pfb_flags();
     if (!fl || !ci || !ci->pCode || ci->codeSize < 20) return g_csm_next(d, ci, a, m);
@@ -307,6 +323,10 @@ static void VKAPI_CALL dsm_pfb(VkDevice d, VkShaderModule m, const VkAllocationC
 }
 void vka_shader_pfb_hook(void) {
     if (!vk.vkCreateShaderModule || vk.vkCreateShaderModule == csm_pfb || !vk.vkDestroyShaderModule) return;
+    if (V.props.vendorID == 0x13b5 && strstr(V.props.deviceName, "G925")) {
+        g_arm_create = vk.vkCreateShaderModule;
+        vk.vkCreateShaderModule = csm_arm;
+    }
     g_csm_next = vk.vkCreateShaderModule; vk.vkCreateShaderModule = csm_pfb;
     g_dsm_next = vk.vkDestroyShaderModule; vk.vkDestroyShaderModule = dsm_pfb;
 }

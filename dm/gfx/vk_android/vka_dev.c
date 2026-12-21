@@ -596,6 +596,8 @@ static void *tls_main(void *arg) {
 }
 static void tl_host_init(void) {
     const char *e = getenv("DM_VK_TL_HOST"); double ms = 0;
+    // The G925 signals on-device. Avoid the legacy pending-event test there.
+    if ((!e || !*e) && V.props.vendorID == 0x13b5 && strstr(V.props.deviceName, "G925")) e = "0";
     int probed = !(e && *e), waits = probed ? tl_zero_query_waits(&ms) : 0;
     V.tl_host = probed ? waits : atoi(e) != 0;
     pthread_t th;

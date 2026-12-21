@@ -3893,7 +3893,7 @@ static VkDescriptorSetLayout g_dsl; static VkDescriptorPool g_dpool; static VkDe
 static uint32_t g_ntex_slots, g_nsamp_slots, g_nimg_slots;
 typedef struct { samp_par p; VkSampler s; } samp_ent; static samp_ent *g_samp; static int g_nsamp;
 static VkSampler (*g_sres)[2]; static int g_nsres;   // PEANUTS: registered sampler and its nearest-only variant, found once per registration
-static VkImageView g_null_view;
+static VkImageView g_null_view, g_null_storage;
 
 // ---------- Texture pool reads (DM_VK_POOL_FB) ----------
 // A shader whose texture handle the translator could not trace to a slot reads the pool (set 1 binding 0) at an ID the host never sees: agl / gsys lit materials read their
@@ -4039,6 +4039,17 @@ static void bindless_init_once(void) {
     // Dark Souls Remastered: 12 sampler pools of 2,304 entries, IDs to 27,647, overflowed the 16,384 cap at pool 8, and every sampler above it sampled through the default clamp sampler)
     g_nsamp_slots = MIN((uint32_t)VKA_ENV("DM_VK_SAMP_SLOTS", 4096 * 8), HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindSamplers, p12.maxPerStageDescriptorUpdateAfterBindSamplers)));   // PEANUTS(upstream-candidate) (DM_VK_SAMP_SLOTS=4096: the one-pool table, 16384: the table before Dark Souls Remastered, for comparison)
     g_nimg_slots = MIN(1u << 16, HEAD(MIN(p12.maxDescriptorSetUpdateAfterBindStorageImages, p12.maxPerStageDescriptorUpdateAfterBindStorageImages)));
+    if (V.props.vendorID == 0x13b5 && strstr(V.props.deviceName, "G925")) {
+        // The per-set budget includes all three bindings, not just sampled images.
+        VkPhysicalDeviceMaintenance3Properties m3 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_3_PROPERTIES};
+        VkPhysicalDeviceProperties2 props = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, .pNext = &m3};
+        vk.vkGetPhysicalDeviceProperties2(V.pd, &props);
+        uint32_t budget = MIN(m3.maxPerSetDescriptors, p12.maxPerStageUpdateAfterBindResources);
+        uint32_t fixed = g_nsamp_slots + g_nimg_slots + RESERVE;
+        if (budget <= fixed) { VRED("G925: insufficient descriptor budget %u", budget); return; }
+        g_ntex_slots = MIN(g_ntex_slots, budget - fixed);
+        VLOG("G925: %u descriptors per set, %u sampled slots", budget, g_ntex_slots);
+    }
 #undef HEAD
 #undef MIN
     VkDescriptorSetLayoutBinding b[4] = {{0, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_ntex_slots, VK_SHADER_STAGE_ALL, NULL}, {1, VK_DESCRIPTOR_TYPE_SAMPLER, g_nsamp_slots, VK_SHADER_STAGE_ALL, NULL},
@@ -4482,8 +4493,8 @@ static void write_tex(int id, VkCommandBuffer cb, VkWriteDescriptorSet *w, VkDes
     if (im && e->img && (!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) || im->rsc)) { pthread_mutex_lock(&g_tmu); img_storage_upgrade(im, cb, VK_FORMAT_UNDEFINED); pthread_mutex_unlock(&g_tmu); }
     if (im && e->img) { VkFormat need = img_view_learn(e, im); if (need) { pthread_mutex_lock(&g_tmu); img_storage_upgrade(im, cb, need); pthread_mutex_unlock(&g_tmu); } }
     VkImageView view = (im && !treg_dead(id, e)) ? view_of(e, im, -1, 0, VK_FORMAT_UNDEFINED, 0, NULL) : VK_NULL_HANDLE;   // PEANUTS
-    if (!view) view = g_null_view;
-    *serial = view != g_null_view && im ? im->serial : 0;
+    if (!view) view = e->img ? g_null_storage : g_null_view;
+    *serial = view != g_null_view && view != g_null_storage && im ? im->serial : 0;
     pthread_mutex_lock(&g_tmu);
     if (g_pfb_st && !e->img) {   // (whether the slot holds the null view: a pool read of it asks for its image, pfb_hit)
         if (view == g_null_view) g_pfb_st[id] |= PFB_NULL; else g_pfb_st[id] &= (uint8_t)~PFB_NULL;
@@ -5342,8 +5353,53 @@ VkSampler vka_samp_default(void) {
     return s;
 }
 
+// G925 has no nullDescriptor. Seed the three tables once, before any actual
+// registrations are applied. A missing storage image must never write the sampled zero.
+static void g925_seed_tables(VkCommandBuffer cb) {
+    static tex_t stub[2];
+    VkImageView views[2];
+    for (int i = 0; i < 2; i++) {
+        tex_t *t = &stub[i];
+        if (!t->serial) {
+            t->serial = nvn_new_serial();
+            t->d.target = NVN_TEXTURE_TARGET_2D;
+            t->d.format = NVN_FORMAT_RGBA8;
+            t->d.width = t->d.height = t->d.depth = t->d.levels = 1;
+            t->d.flags = NVN_TEXTURE_FLAGS_IMAGE;
+            nvn_tex_layout(&t->d, &t->L);
+        }
+        vka_img *im = vka_tex_get(t, cb);
+        if (!im) return;
+        views[i] = vka_view(im, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1, NULL);
+        if (!views[i]) return;
+    }
+    VkSampler sampler = vka_samp_default();
+    if (!sampler) return;
+    const uint32_t counts[] = {g_ntex_slots, g_nsamp_slots, g_nimg_slots};
+    const VkDescriptorType types[] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLER, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+    VkDescriptorImageInfo block[256];
+    for (unsigned b = 0; b < 3; b++) {
+        for (unsigned i = 0; i < 256; i++)
+            block[i] = (VkDescriptorImageInfo){b == 1 ? sampler : VK_NULL_HANDLE, b == 1 ? VK_NULL_HANDLE : views[b == 2], VK_IMAGE_LAYOUT_GENERAL};
+        for (uint32_t j = 0; j < counts[b]; j += 256) {
+            VkWriteDescriptorSet write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = g_set, .dstBinding = b,
+                .dstArrayElement = j, .descriptorCount = counts[b] - j < 256 ? counts[b] - j : 256,
+                .descriptorType = types[b], .pImageInfo = block};
+            vk.vkUpdateDescriptorSets(V.dev, 1, &write, 0, NULL);
+        }
+    }
+    g_null_view = views[0];
+    g_null_storage = views[1];
+    VLOG("G925: initialized empty texture, sampler and storage slots");
+}
+
 void vka_tex_prepare(VkCommandBuffer cb, uint64_t fence) {   // PEANUTS: image retirement covers the recording submission
     bindless_init();
+    static int seeded;
+    if (!seeded && g_set && !V.null_desc && V.props.vendorID == 0x13b5 && strstr(V.props.deviceName, "G925")) {
+        seeded = 1;
+        if (VKA_ENV("DM_VK_ARM_SEED", 1)) g925_seed_tables(cb);
+    }
     nvn_pool_use(1);   // the re-uploads below read guest storage: no pool is finalized (and unmapped) under them. Taken before g_tmu, as write_tex does
     pthread_mutex_lock(&g_tmu);
     g_recorded_fence = vto_retire_fence(g_recorded_fence, fence);   // PEANUTS: before draining writes or releasing the table lock; never move back on another queue

@@ -1,6 +1,6 @@
 # P3R on Arm Immortalis G925
 
-## Experimental checkpoint — test 4
+## Experimental checkpoint — test 7
 
 **The game is not playable yet.** The Android overlay appears over a black surface. Frame counters alone do not establish that rendering works.
 
@@ -26,9 +26,16 @@ adb logcat -s NxGpuProbe
 
 VVL is the Khronos Android binary directory containing arm64-v8a/libVkLayer_khronos_validation.so (tested 1.4.370.0). Omit the property for regular builds. Set DM_VK_VALIDATE=1 and DM_VK_DISPATCH_LOG=1 in the test app's per-game env file for a validation run. See peanuts-docs/development/android/TESTING.md. Inspect the app's files/logs output. Remove temporary overrides after testing.
 
+## Tests 5–7 on the same phone
+
+- Test 5 capped the descriptor layout at 500000 entries (401376 sampled, 32768 samplers, 65536 storage plus other bindings). The final device module uses a new array length constant to leave shared constants intact. The adapter assigns typed R32 formats to unformatted storage texel buffers. Check actual view compatibility before extending this workaround. The GPU timeline path avoids the pending-event host probe by default.
+- Test 6 initialized empty image and sampler slots on G925 without null descriptors (DM_VK_ARM_SEED=0 disables this experiment). This did not resolve the black frame. The vertex storage buffer vp_s0 at set 0 binding 4 still triggered VUID 06341.
+- Test 7 recognized legacy Uniform + BufferBlock in addition to StorageBuffer. The adapter adds NonWritable for the targeted vertex binding with no detected writes. This is a limited instruction scan, not a full alias analysis. Ordinary uniform blocks and tested access-chain writes are excluded. The shader library and disk cache are unchanged.
+- The ARM64 synthetic module tests in dm/gfx/vk_android/tests/test_g925_spv.c passed on the phone. All four Android readiness tests passed. Gradle assembleDebug and APK signature verification passed.
+- The test 7 validation capture confirmed the layer was active and contained no VUID errors. Both validation and default runs showed touch controls over black and repeated Mali GROUP_ERROR_FATAL (sideband 0xc3fc00, statuses including 0xd002c1 and 0x2d002c1). DM_VK_SHUFFLE_LDS=1 also reproduced GPU errors. No playable output confirmed.
+
 ## Next debugging steps
 
-1. Fix 09582 and 07991. The combined layout requests 597984 descriptors against a per-set limit of 500000. Set 1 binding 0 declares 1048576 shader entries against 499680 actual slots. Match the layout and shader declarations and guard indexing.
-2. Investigate 07029 for unformatted storage texel buffer writes to R32_SFLOAT at set 0 binding 6. Check actual shader format and bound view before changing either.
-3. Avoid the timeline host-event probe on this driver (01158 and 09543). The device returned immediately for the fence query.
-4. Compare validation and normal runs. Inspect game output, audio and GPU logs beyond the intro before declaring success. Keep APKs, device logs, driver binaries and all game-derived files out of Git.
+1. Trace resource ranges and synchronization for the earliest compute submissions. The first logged fault followed dispatches 4831dc58d11b7dd1, 64ecb40cfb67079c and d2d0c782127bae23. Asynchronous reporting prevents identifying the failing command from order alone.
+2. Compare imported memory visibility and storage view ranges, check dynamic descriptor indices against the reduced table and investigate the disabled buffer-to-texture mirror. Keep dispatch skips diagnostic only.
+3. Check actual game frames and audio beyond startup. Keep APKs, device logs, driver binaries and game data out of Git.
