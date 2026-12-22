@@ -4046,7 +4046,18 @@ static void bindless_init_once(void) {
         vk.vkGetPhysicalDeviceProperties2(V.pd, &props);
         uint32_t budget = MIN(m3.maxPerSetDescriptors, p12.maxPerStageUpdateAfterBindResources);
         uint32_t fixed = g_nsamp_slots + g_nimg_slots + RESERVE;
-        if (budget <= fixed) { VRED("G925: insufficient descriptor budget %u", budget); return; }
+        VLOG("G925 descriptor budget: maxPerSetDescriptors %u, maxPerStageUpdateAfterBindResources %u, budget %u; fixed %u = %u samplers + %u images + %u reserve; %u sampled slots before the budget",
+             m3.maxPerSetDescriptors, p12.maxPerStageUpdateAfterBindResources, budget, fixed, g_nsamp_slots, g_nimg_slots, (uint32_t)RESERVE, g_ntex_slots);
+        if (budget <= fixed) {
+            // PanVK advertises UINT16_MAX descriptors per set in all (maxPerSetDescriptors), less than the sampler and storage image tables alone: cut the samplers to 4096
+            // (the one-pool sampler table), the storage images to 16384 (4096 was too small: IDs 4101 and 4107 came up beyond the table in Persona 3 Reload) and give the
+            // sampled table the rest. Returning here would leave set 1 out of every pipeline layout while the shaders read it
+            // (PanVK then crashes in its descriptor lowering on a NULL set layout, vk-prewarm, 2026-12-22)
+            uint32_t samp = MIN(g_nsamp_slots, 4096u), img = MIN(g_nimg_slots, 16384u);
+            if (budget <= samp + img + RESERVE + 4096u) { VRED("G925: insufficient descriptor budget %u: no bindless tables, pipelines lack set 1", budget); return; }
+            g_nsamp_slots = samp; g_nimg_slots = img; fixed = samp + img + RESERVE;
+            VLOG("G925: budget %u too small for the full tables: %u samplers, %u storage images", budget, samp, img);
+        }
         g_ntex_slots = MIN(g_ntex_slots, budget - fixed);
         VLOG("G925: %u descriptors per set, %u sampled slots", budget, g_ntex_slots);
     }
