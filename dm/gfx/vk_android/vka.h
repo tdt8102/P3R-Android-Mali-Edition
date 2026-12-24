@@ -561,6 +561,7 @@ int vka_tex_id_texel(int id, VkFormat *vk);   // the bytes of its texel in that 
 VkImageView vka_tex_id_view_decl(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat decl, VkFormat *actual);   // PEANUTS: a shader image declared in format decl, viewed in it (vka_tex.c)
 VkImageView vka_tex_id_view_decl_remake(int id, VkCommandBuffer cb, uint8_t dim, int storage, VkFormat decl, VkFormat *actual);   // PEANUTS: the same, remaking the image with decl in its list even while the present holds it (vka_tex.c)
 VkImageView vka_tex_id_view_bits(int id, VkCommandBuffer cb, VkImageLayout *layout);   // a storage view of its image as R32_UINT (4-byte texels), not written into the bindless table (vka_tex.c)
+int vka_tex_id_tbuf_inpass(int id, VkCommandBuffer cb, uint8_t dim);   // PEANUTS: a buffer texture made with the draw pass open (DM_VK_TBUF_INPASS)
 int vka_tex_id_pending_rec(int id, uint8_t dim);
 int vka_tex_id_premake_rec(int id, VkCommandBuffer cb, uint8_t dim, int dry, uint64_t sub);   // PEANUTS: per-submission premake memo for table-pool handles (vka_tex.c)
 int vka_tex_id_storage_pending(int id);            // texture ID id's image exists without storage use and would be remade with it at its next storage binding (a draw ends its pass first)
@@ -704,7 +705,8 @@ VkRenderPass vka_rp_compat(const VkFormat *cf, uint32_t n, VkFormat df, VkFormat
 int vka_state_op(vka_dstate *d, uint32_t op, const void *a);   // 1 = a state record, taken
 // The render pass the draws of a submission go into: opened at a draw, closed by anything that is not a draw or state (vka_rp_end), and by a new SET_RT
 void vka_draw_sub_begin(VkCommandBuffer cb, unsigned slot);    // the slot's per-draw descriptor sets are free again (its last fence is done)
-void vka_rp_end(void);
+void vka_rp_end_at(const char *file, int line);   // PEANUTS: DM_VK_RPEND_LOG
+#define vka_rp_end() vka_rp_end_at(__FILE__, __LINE__)
 int vka_rp_split_ok(const p_set_rt *rt, int has_rt);
 void vka_draw_cb_switch(VkCommandBuffer cb);
 void vka_dyn_invalidate(void);                       // the draws' dynamic state is set again in full at the next draw (another pipeline was bound)

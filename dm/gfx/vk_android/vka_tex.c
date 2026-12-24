@@ -5227,6 +5227,26 @@ int vka_tex_id_pending(int id) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
+// PEANUTS begin: a buffer texture's image made with a draw pass open (DM_VK_TBUF_INPASS, live; default 1 on Mali-G925, 0 elsewhere). Suspected, not measured: Persona 3 Reload registers a new buffer
+// texture over its bone ring for nearly every skinned draw, and make_images ends the pass before each. Seen: ~80 passes of one draw in the depth prepass, each a store and a load of
+// the targets on a tiler. Such a texture needs nothing in the submission's own command buffer: it takes the live image of the same storage, or its first content goes to the
+// upload batch, which the queue runs before this part. 1 = made here; 0 = the caller ends the pass and makes it as before
+int vka_tex_id_tbuf_inpass(int id, VkCommandBuffer cb, uint8_t dim) {
+    static uint64_t n;
+    if (!cb || cb != vka_rp_cb() || !vka_rp_is_open() || !vka_tex_id_is_buffer(id) || vka_nan_on()) return 0;
+    if (!VKA_ENV("DM_VK_TBUF_INPASS", V.props.vendorID == 0x13b5 && strstr(V.props.deviceName, "G925") != NULL)) return 0;
+    pthread_mutex_lock(&g_tmu);
+    int relist = relist_pending_locked(id);   // (a remake copies the old image: outside the pass)
+    pthread_mutex_unlock(&g_tmu);
+    if (relist) return 0;
+    if (!vka_up_begin()) return 0;            // (no batch: the content would go into the open pass)
+    vka_up_end();
+    vka_tex_id_view(id, cb, dim, 0, NULL);
+    if (vka_tex_id_pending(id)) return 0;
+    n++; if (!(n & (n - 1))) VLOG("buffer textures made with the pass open: %llu so far (DM_VK_TBUF_INPASS)", (unsigned long long)n);
+    return 1;
+}
+// PEANUTS end
 // PEANUTS begin: a direct combined descriptor pairs a guest sampler with a particular image view. Linear magnification, minification AND mip interpolation require
 // FILTER_LINEAR for ordinary non-comparison sampling (04553/04770), or FILTER_MINMAX for min/max reduction (09598/09599). Comparison filtering is independent.
 // Unpaired samplers, including the separate bindless pool, retain their guest state. One sampler ID can still filter other views in the very same draw.

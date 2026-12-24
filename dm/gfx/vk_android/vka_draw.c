@@ -456,7 +456,19 @@ void vka_rp_note_ts(void) { if (R.on && R.df) g_zs.nts++; if (g_zlog_pass && zlo
 // Game barriers (OP_BARRIER) that came with a pass open: taken inside it (DM_VK_BAR_KEEP), ended it at once, ended it later at a draw that needed it (bar_hazard)
 static uint64_t g_bar_in, g_bar_kept, g_bar_late;
 int vka_rp_on(void) { return R.on; }
-void vka_rp_end(void) {
+// PEANUTS: DM_VK_RPEND_LOG=1 (diagnostic, live): every 60 frames, how many open passes each call site ended, and how many of those had depth only
+static void rpend_note(const char *file, int line) {
+    static struct { const char *f; int l; uint32_t n, z; } t[48]; static int nt; static uint64_t f0; uint64_t vka_frame(void);
+    int k = 0; while (k < nt && !(t[k].l == line && !strcmp(t[k].f, file))) k++;
+    if (k == nt) { if (nt == 48) return; t[nt].f = file; t[nt].l = line; t[nt].n = t[nt].z = 0; nt++; }
+    t[k].n++; if (!R.nci) t[k].z++;
+    uint64_t f = vka_frame(); if (!f0) f0 = f; if (f < f0 + 60) return;
+    char b[1024]; size_t o = 0; b[0] = 0;
+    for (int i = 0; i < nt; i++) { if (t[i].n && o + 64 < sizeof b) { const char *s = strrchr(t[i].f, '/'); o += (size_t)snprintf(b + o, sizeof b - o, " %s:%d=%.1f(z %.1f)", s ? s + 1 : t[i].f, t[i].l, (double)t[i].n / (double)(f - f0), (double)t[i].z / (double)(f - f0)); } t[i].n = t[i].z = 0; }
+    VLOG("pass ends a frame by site:%s", b); f0 = f;
+}
+void vka_rp_end_at(const char *file, int line) {
+    if (R.on && VKA_ENV("DM_VK_RPEND_LOG", 0)) rpend_note(file, line);
     vka_rcg_close();   // PEANUTS: DM_VK_RC_GPU: a conditional rendering begun in the pass ends in it, before the pending clears (which no render condition covers)
     if (PC.n) pc_flush();
     if (!R.on) return;
@@ -2396,6 +2408,7 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
             if (tbuf_gw && is_buf && r[i].desc != VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && tbuf_img_gpu(r[i].tid, r[i].dim)) {   // PEANUTS(upstream-candidate)
                 if (r[i].what == VKA_R_TEX && tbuf_img_make(r[i].tid, r[i].dim, dry)) { any = 1; if (dry) return 1; }
             } else if (vka_tex_id_pending_rec(r[i].tid, r[i].dim) || (r[i].what == VKA_R_IMG && vka_tex_id_storage_pending(r[i].tid))) {
+                if (dry && is_buf && r[i].what == VKA_R_TEX && vka_tex_id_tbuf_inpass(r[i].tid, g_cb, r[i].dim)) continue;   // PEANUTS: made without ending the pass
                 any = 1; if (dry) return 1;
                 vka_tex_id_view(r[i].tid, g_cb, r[i].dim, wbf_view_of_binding(r[i].what == VKA_R_IMG, r[i].flags, DMSH_VK_BF_RW), NULL);
             } else if (r[i].desc == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && sh[st]->idecl_views) {   // a storage image whose list lacks the format the shader declares: remade with it here, outside the pass (vka_tex_id_decl_pending)
@@ -2416,7 +2429,7 @@ static int make_images(const vka_dstate *d, vka_shader *const sh[VKA_NSTAGE], in
         if ((g_wk.pool[st] & VKA_POOL_READS) && VKA_ENV("DM_VK_TABLE_PREMAKE", 1)) {
             int ids[512]; uint8_t dim = 1; int n = vka_tabpool_ids(&d->b, st, sh[st]->e, sh[st]->b, rd_cb, NULL, ids, 512, &dim);
             for (int i = 0; i < n; i++) {
-                if (vka_tex_id_premake_rec(ids[i], g_cb, dim, dry, g_tbc_sub)) { any = 1; if (dry) return 1; }   // PEANUTS: per-submission premake memo
+                if (vka_tex_id_premake_rec(ids[i], g_cb, dim, dry, g_tbc_sub)) { if (dry && vka_tex_id_tbuf_inpass(ids[i], g_cb, dim)) continue; any = 1; if (dry) return 1; }   // PEANUTS: per-submission premake memo
             }
         }
         // PEANUTS end
