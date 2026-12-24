@@ -2326,8 +2326,8 @@ done:
 //    vka_draw.c), with no base instance
 //  - UE4's volume writes (WriteToSlice): the triangle as it is, the layer from a vertex output
 // The table's numbers are those shaders' (title 040091C0232EE000). The vertex module gets a Layer output and, before every return of its entry function, the position and
-// layer; the world position's Location trades places with `to` where the pixel shader reads it elsewhere. Refused (NULL, the reason in err): a shader that reads its instance index
-// (faces 6), lacks one of the outputs as a vec4 of floats, or has no uniform block of vec4s to take the block's type from
+// layer; the world position's Location trades places with `to` where the pixel shader reads it elsewhere. A shader
+// that reads its instance index (faces 6) gets it divided by 6. Refused (NULL, the reason in err): a shader that writes a layer, lacks one of the outputs as a vec4 of floats, or has no uniform block of vec4s to take the block's type from
 const vka_gsvs *vka_gsvs_find(uint64_t k) {
     static const vka_gsvs t[] = {   // the 66 cube ones of the 71 geometry shaders in the game file, then its volume write
         {0x072cb2b5d9f18573ull, 6, 10, 9, 0, 29, 193}, {0x080bfb9f59db6e70ull, 6, 6, 5, 0, 29, 193}, {0x13155dd64b3c2b43ull, 6, 11, 10, 0, 29, 193},
@@ -2356,14 +2356,14 @@ const vka_gsvs *vka_gsvs_find(uint64_t k) {
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) if (t[i].key == k) return &t[i];
     return NULL;
 }
-enum { OpCapabilityV = 17, OpExtensionV = 10, OpReturnV = 253, OpCompositeExtractV = 81, OpCompositeInsertV = 82, OpFAddV = 129, OpIMulV = 132, OpSModV = 139, OpFMulV = 133, OpVectorTimesScalarV = 142,
+enum { OpCapabilityV = 17, OpExtensionV = 10, OpReturnV = 253, OpCompositeExtractV = 81, OpCompositeInsertV = 82, OpFAddV = 129, OpIMulV = 132, OpSModV = 139, OpSDivV = 135, OpFMulV = 133, OpVectorTimesScalarV = 142,
        CapViewportIndexLayer = 5254, BILayer = 9 };
 uint32_t *vka_spv_gs_to_vs(const uint32_t *w, size_t nw, const vka_gsvs *g, size_t *out_nw, char *err, size_t errn) {
 #undef FAIL
 #define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
 #define PUT(...) do { const uint32_t _x[] = {__VA_ARGS__}; if (!put_n(&o, _x, sizeof _x / 4)) FAIL("out of memory"); } while (0)
 #define INS(op, ...) do { const uint32_t _y[] = {0, __VA_ARGS__}; uint32_t _h = (uint32_t)(sizeof _y / 4) << 16 | (op); if (!put(&o, _h) || !put_n(&o, _y + 1, sizeof _y / 4 - 1)) FAIL("out of memory"); } while (0)
-    spvmod_t M; vec_t o = {0}; uint32_t *loc = NULL, entry = 0, gldepth = 0, posblk = 0; size_t ep_at = 0, first_annot = 0, first_fn = 0, last_cap = 0; int cube = g->faces > 1;
+    spvmod_t M; vec_t o = {0}; uint32_t *loc = NULL, entry = 0, gldepth = 0, posblk = 0, own_ii = 0, t_ii = 0; size_t ep_at = 0, first_annot = 0, first_fn = 0, last_cap = 0; int cube = g->faces > 1;
     err[0] = 0;
     if (!smod_open(&M, w, nw)) FAIL("not SPIR-V");
     if (!(loc = malloc(M.bound * 4))) FAIL("out of memory");
@@ -2378,7 +2378,7 @@ uint32_t *vka_spv_gs_to_vs(const uint32_t *w, size_t nw, const vka_gsvs *g, size
             if (w[i + 2] == DecLocation) loc[w[i + 1]] = w[i + 3];
             else if (w[i + 2] == DecSpecId && w[i + 3] == 0) gldepth = w[i + 1];   // DMSH_VK_SPEC_GL_DEPTH
             else if (w[i + 2] == DecBuiltIn && w[i + 3] == BILayer) FAIL("the shader writes a layer");
-            else if (w[i + 2] == DecBuiltIn && w[i + 3] == BIInstanceIndex && cube) FAIL("the shader reads its instance index");
+            else if (w[i + 2] == DecBuiltIn && w[i + 3] == BIInstanceIndex) own_ii = w[i + 1];
         }
         if (op == OpMemberDecorateL && len >= 5 && w[i + 2] == 0 && w[i + 3] == DecBuiltIn && w[i + 4] == BIPositionL) posblk = w[i + 1];
         i += len;
@@ -2404,8 +2404,9 @@ uint32_t *vka_spv_gs_to_vs(const uint32_t *w, size_t nw, const vka_gsvs *g, size
     if (!posv) FAIL("no position output");
     if (cube ? !wv : !lv) FAIL("no vec4 output at location %u", cube ? g->wloc : g->layer_loc);
     if (cube && !p_blk) FAIL("no uniform block of vec4s");
+    if (own_ii) { uint32_t pt = M.a1[own_ii]; t_ii = pt < M.bound ? M.a2[pt] : 0; if (!t_ii || t_ii >= M.bound || M.op[t_ii] != OpTypeInt || M.a1[t_ii] != 32) FAIL("an instance index of another type"); } else t_ii = t_i;
     uint32_t nb = M.bound;
-    const uint32_t v_layer = nb++, p_oi = nb++, v_inst = cube ? nb++ : 0, p_ii = cube ? nb++ : 0, v_mat = cube ? nb++ : 0, p_uv4 = cube ? nb++ : 0;
+    const uint32_t v_layer = nb++, p_oi = nb++, v_inst = own_ii ? own_ii : cube ? nb++ : 0, p_ii = cube ? nb++ : 0, v_mat = cube ? nb++ : 0, p_uv4 = cube ? nb++ : 0;
     const uint32_t c0 = nb++, c_n = cube ? nb++ : 0, c4 = cube ? nb++ : 0, c_half = cube ? nb++ : 0; uint32_t c_row[4] = {0};
     for (int k = 0; cube && k < 4; k++) c_row[k] = nb++;
     // The module with the additions
@@ -2416,29 +2417,32 @@ uint32_t *vka_spv_gs_to_vs(const uint32_t *w, size_t nw, const vka_gsvs *g, size
         if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
         if (i == first_annot) {
             INS(OpDecorate, v_layer, DecBuiltIn, BILayer);
-            if (cube) { INS(OpDecorate, v_inst, DecBuiltIn, BIInstanceIndex); INS(OpDecorate, v_mat, 34 /* DescriptorSet */, 0); INS(OpDecorate, v_mat, DecBinding, g->bind); }
+            if (cube && !own_ii) INS(OpDecorate, v_inst, DecBuiltIn, BIInstanceIndex);
+            if (cube) { INS(OpDecorate, v_mat, 34 /* DescriptorSet */, 0); INS(OpDecorate, v_mat, DecBinding, g->bind); }
         }
         if (i == first_fn) {
             INS(OpTypePointer, p_oi, SCOutput, t_i); INS(OpVariable, p_oi, v_layer, SCOutput); INS(OpConstant, t_i, c0, 0);
             if (cube) {
-                INS(OpTypePointer, p_ii, SCInput, t_i); INS(OpVariable, p_ii, v_inst, SCInput); INS(OpVariable, p_blk, v_mat, SCUniform); INS(OpTypePointer, p_uv4, SCUniform, t_v4);
+                if (!own_ii) { INS(OpTypePointer, p_ii, SCInput, t_i); INS(OpVariable, p_ii, v_inst, SCInput); }
+                INS(OpVariable, p_blk, v_mat, SCUniform); INS(OpTypePointer, p_uv4, SCUniform, t_v4);
                 INS(OpConstant, t_i, c_n, g->faces); INS(OpConstant, t_i, c4, 4); INS(OpConstant, t_f, c_half, 0x3f000000);
                 for (uint32_t k = 0; k < 4; k++) INS(OpConstant, t_i, c_row[k], g->mat + k);
                 if (gldepth) for (size_t j = 5; j < first_fn; j += w[j] >> 16) if ((w[j] & 0xffff) == OpTypeBool) t_b = w[j + 1];
             }
         }
         if (i == ep_at) {
-            size_t at = o.n; if (!put_n(&o, in, len) || !put(&o, v_layer) || (cube && !put(&o, v_inst))) FAIL("out of memory");
+            size_t at = o.n; if (!put_n(&o, in, len) || !put(&o, v_layer) || (cube && !own_ii && !put(&o, v_inst))) FAIL("out of memory");
             o.w[at] = (uint32_t)(o.n - at) << 16 | OpEntryPoint; i += len; continue;
         }
         if (op == OpFunction) in_entry = in[2] == entry;
         if (cube && g->to != g->wloc && op == OpDecorate && len >= 4 && in[2] == DecLocation && (in[1] == wv || (tv && in[1] == tv))) { INS(OpDecorate, in[1], DecLocation, in[1] == wv ? g->to : g->wloc); i += len; continue; }
+        if (cube && own_ii && op == OpLoad && len >= 4 && in[3] == own_ii) { uint32_t q = nb++; INS(OpLoad, in[1], q, own_ii); INS(OpSDivV, in[1], in[2], q, c_n); i += len; continue; }   // the shader's own instance: index / 6
         if (op == OpReturnV && in_entry && !cube) {
             uint32_t v = nb++, x = nb++, l = nb++;
             INS(OpLoad, t_v4, v, lv); INS(OpCompositeExtractV, t_f, x, v, 0); INS(OpBitcast, t_i, l, x); INS(OpStore, v_layer, l);
         } else if (op == OpReturnV && in_entry) {
             uint32_t v = nb++, ii = nb++, face = nb++, fo = nb++, sum = 0;
-            INS(OpLoad, t_v4, v, wv); INS(OpLoad, t_i, ii, v_inst); INS(OpSModV, t_i, face, ii, c_n); INS(OpIMulV, t_i, fo, face, c4);
+            INS(OpLoad, t_v4, v, wv); INS(OpLoad, t_ii, ii, v_inst); INS(OpSModV, t_i, face, ii, c_n); INS(OpIMulV, t_i, fo, face, c4);
             for (uint32_t k = 0; k < 4; k++) {
                 uint32_t ix = nb++, p = nb++, row = nb++, x = nb++, m = nb++;
                 INS(OpIAdd, t_i, ix, fo, c_row[k]); INS(OpAccessChain, p_uv4, p, v_mat, c0, ix); INS(OpLoad, t_v4, row, p); INS(OpCompositeExtractV, t_f, x, v, k); INS(OpVectorTimesScalarV, t_v4, m, row, x);
