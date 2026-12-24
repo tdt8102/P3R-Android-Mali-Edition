@@ -657,7 +657,7 @@ VkShaderModule vka_shader_spec_module(vka_shader *s, int gl);   // a task / mesh
 VkShaderModule vka_shader_img_module(vka_shader *s, uint64_t umask, uint64_t smask, uint64_t fmask, uint64_t h4mask, uint64_t h2mask);   // a compute module with the float storage images at bindings umask / smask as uint / int (vka_spv_img_retype); VK_NULL_HANDLE = cannot   // PEANUTS: fmask / h4mask / h2mask (vka_spv_img_floatize)
 VkShaderModule vka_shader_inst_module(vka_shader *s, uint32_t binding, uint32_t loc);   // an instanced variant of the base module (vka_spv_instance), made each call
 VkShaderModule vka_shader_gs_module(vka_shader *s);   // a geometry shader's module with its memory writes made once per primitive (vka_spv_gs_claim)
-VkShaderModule vka_shader_gsvs_module(vka_shader *vs, vka_shader *gs);   // PEANUTS: the vertex shader doing the geometry shader's work (gs->gsvs); VK_NULL_HANDLE: it cannot (logged)
+VkShaderModule vka_shader_gsvs_module(vka_shader *vs, vka_shader *gs, uint32_t umask, uint32_t smask);   // PEANUTS: the vertex shader (its inputs of umask / smask retyped, as vka_shader_vin_module) doing the geometry shader's work (gs->gsvs); VK_NULL_HANDLE: it cannot (logged)
 VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_shader *fs, int claim);   // with the pixel inputs it does not write added (VK_NULL_HANDLE: none to add)
 #define VKA_GS_CLAIM_BINDING (DMSH_VK_STAGE_GS * DMSH_VK_STAGE_BINDINGS + DMSH_VK_STAGE_BINDINGS - 1)   // set 0: the claim words of such a shader (the stage's last binding)
 VkShaderModule vka_shader_fout_module(vka_shader *s, uint32_t umask, uint32_t smask);

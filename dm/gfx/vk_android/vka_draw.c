@@ -3631,9 +3631,9 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     uint32_t gv = 0;
     if (sh[2] && sh[2]->gsvs && !mesh && VKA_ENV("DM_VK_GS_VS", V.props.vendorID == 0x13b5)) {
         const vka_gsvs *g = sh[2]->gsvs; static _Atomic uint64_t nv, ng;
-        int ok = !ind && !tfc && !k.gs_fx && !(k.vin_u | k.vin_s) && !(k.tex_u[0] | k.tex_s[0]) && !sh[3] && !sh[4] && !d->rast_discard
+        int ok = !ind && !tfc && !k.gs_fx && !(k.tex_u[0] | k.tex_s[0]) && !sh[3] && !sh[4] && !d->rast_discard
                  && (topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN)
-                 && (g->faces == 1 || (V.vin_dyn && V.divisor && !d->b.base_instance && R.layers >= g->faces)) && vka_shader_gsvs_module(sh[0], sh[2]);
+                 && (g->faces == 1 || (V.vin_dyn && V.divisor && !d->b.base_instance && R.layers >= g->faces)) && vka_shader_gsvs_module(sh[0], sh[2], k.vin_u, k.vin_s);
         if (ok) { gv = g->faces; k.gs_fx = VKA_GSFX_VS; }
         uint64_t n = atomic_fetch_add(ok ? &nv : &ng, 1) + 1;
         if (!(n & (n - 1)) && (ok ? n >= 1024 : 1)) VLOG("layered draws %s the geometry shader: %llu so far (this one %016llx, vertex %016llx; indirect %d base instance %u topology %d retyped %x/%x)", ok ? "without" : "with", (unsigned long long)n,
