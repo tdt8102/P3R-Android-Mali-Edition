@@ -920,6 +920,30 @@ VkShaderModule vka_shader_gs_link_module(vka_shader *gs, vka_shader *vs, vka_sha
     pthread_mutex_unlock(&g_mu);
     return mod;
 }
+// PEANUTS begin: a vertex shader with a layer-picking geometry shader's work in it (vka_spv_gs_to_vs): made once per pair, kept for the process; none made is kept too
+struct vka_gsvsmod { struct vka_gsvsmod *next; uint64_t vs; VkShaderModule mod; };
+VkShaderModule vka_shader_gsvs_module(vka_shader *vs, vka_shader *gs) {
+    if (!vs || !gs || !gs->gsvs) return VK_NULL_HANDLE;
+    pthread_mutex_lock(&g_mu);
+    for (struct vka_gsvsmod *l = gs->gvmod; l; l = l->next) if (l->vs == vs->key) { VkShaderModule m = l->mod; pthread_mutex_unlock(&g_mu); return m; }
+    pthread_mutex_unlock(&g_mu);
+    char err[256] = ""; size_t nb = 0, on = 0; VkShaderModule mod = VK_NULL_HANDLE;
+    uint32_t *w = base_words(vs, &nb, err, sizeof err), *o = NULL;
+    if (w) { prep_words(vs->e, vs->key, &w, &nb); o = vka_spv_gs_to_vs(w, nb / 4, gs->gsvs, &on, err, sizeof err); }
+    if (o) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = on * 4, .pCode = o};
+             VkResult r = vk.vkCreateShaderModule(V.dev, &ci, NULL, &mod); if (r) { snprintf(err, sizeof err, "vkCreateShaderModule %d", r); mod = VK_NULL_HANDLE; } }
+    free(w); free(o);
+    { static _Atomic int n; if (atomic_fetch_add(&n, 1) < 48) {
+        if (mod) VLOG("geometry shader %016llx done in vertex shader %016llx (%u instances; DM_VK_GS_VS)", (unsigned long long)gs->key, (unsigned long long)vs->key, gs->gsvs->faces);
+        else VLOG("geometry shader %016llx not done in vertex shader %016llx (%s): drawn with it", (unsigned long long)gs->key, (unsigned long long)vs->key, err); } }
+    pthread_mutex_lock(&g_mu);
+    for (struct vka_gsvsmod *l = gs->gvmod; l; l = l->next) if (l->vs == vs->key) { VkShaderModule had = l->mod; pthread_mutex_unlock(&g_mu); if (mod && mod != had) vk.vkDestroyShaderModule(V.dev, mod, NULL); return had; }
+    struct vka_gsvsmod *l = malloc(sizeof *l);
+    if (l) { *l = (struct vka_gsvsmod){gs->gvmod, vs->key, mod}; gs->gvmod = l; }
+    pthread_mutex_unlock(&g_mu);
+    return mod;
+}
+// PEANUTS end
 // The base vertex module with the inputs of umask / smask retyped (vka_spvpatch.c): made once per pair of masks, kept for the process like the base module
 struct vka_vinmod { struct vka_vinmod *next; uint32_t u, s; VkShaderModule mod; };
 VkShaderModule vka_shader_vin_module(vka_shader *s, uint32_t umask, uint32_t smask) {
@@ -1160,6 +1184,7 @@ vka_shader *vka_shader_make(const vka_shlib *L, uint64_t key) {
             if (s->gs_fx < 0) VRED("geometry shader %016llx: memory writes not put under a claim (%s): drawn as it is, its writes repeated by the device's runs of each primitive", (unsigned long long)key, e2);
             else if (s->gs_fx) VLOG("geometry shader %016llx: %d memory writes, made by one run per primitive (a claim word per primitive at set 0 binding %d)", (unsigned long long)key, s->gs_fx, VKA_GS_CLAIM_BINDING);
         }
+        if (!why && e->stage == DMSH_VK_STAGE_GS && V.vs_layer && s->gs_fx <= 0 && !e->c1_len) s->gsvs = vka_gsvs_find(key);   // PEANUTS: DM_VK_GS_VS
         if (!why && e->c1_len) {   // the c1 bytes: a uniform buffer of their own, made once
             if (vka_static(e->c1_len, V.ub_align, &s->c1)) { memcpy(s->c1.ptr, vka_shlib_c1(L, e), e->c1_len); s->c1_len = e->c1_len; }
             else why = "no static memory for its c1 bytes";

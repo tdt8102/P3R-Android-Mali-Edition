@@ -16,5 +16,6 @@ typedef struct {   // what a graphics pipeline is made from beyond its shaders a
     struct { uint32_t fmt, offset; uint8_t binding, used, pad[2]; } va[32];   // by location
     struct { uint32_t stride, divisor; uint8_t used, pad[3]; } vb[33];         // by binding (stream; the last = the default attribute (0, 0, 0, 1) of inputs no attribute feeds)
 } vka_gkey;
+#define VKA_GSFX_VS 2   // PEANUTS: gs_fx: no geometry stage, its work is in the vertex module (vka_shader_gsvs_module, DM_VK_GS_VS)
 _Static_assert(__builtin_offsetof(vka_gkey, patch_cp) == 60 && __builtin_offsetof(vka_gkey, tex_u) == 64, "patch_cp sits in the padding before tex_u");   // PEANUTS(upstream-candidate)
 #endif

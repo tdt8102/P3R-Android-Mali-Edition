@@ -5176,14 +5176,15 @@ int vka_tex_id_target(int id) {
 }
 // A buffer texture (NVN_TEXTURE_TARGET_BUFFER, as the texture or its view names it) of texture ID id: its storage's guest address, its element count and its NVN format (the
 // view's when it sets one). 0 = not a live buffer texture (vka_tbuf.c, which binds them: images are not made of them, img_create_)
-int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format) {
+int vka_tex_id_buffer(int id, uint64_t *addr, uint32_t *elems, int *format) { uint64_t s; return vka_tex_id_buffer_serial(id, addr, elems, format, &s); }
+int vka_tex_id_buffer_serial(int id, uint64_t *addr, uint32_t *elems, int *format, uint64_t *serial) {   // PEANUTS: with the texture's serial (vka_draw.c tbuf_shadow)
     pthread_mutex_lock(&g_tmu);
     int r = 0;
     const treg_ent *e = treg_lookup(id);   // PEANUTS(upstream-candidate)
     if (id > 0 && e->t.serial) {
         int target = e->has_v && e->v.set_target ? e->v.target : e->t.d.target;
         if (target == NVN_TEXTURE_TARGET_BUFFER && e->t.mem && !treg_dead(id, e)) {
-            *addr = (uint64_t)(uintptr_t)e->t.mem; *elems = e->t.d.width; *format = e->has_v && e->v.set_format ? e->v.format : e->t.d.format; r = 1;
+            *addr = (uint64_t)(uintptr_t)e->t.mem; *elems = e->t.d.width; *format = e->has_v && e->v.set_format ? e->v.format : e->t.d.format; *serial = e->t.serial; r = 1;
         }
     }
     pthread_mutex_unlock(&g_tmu);

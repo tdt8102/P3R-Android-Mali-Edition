@@ -86,3 +86,16 @@ uint32_t *vka_spv_cs_img_ubo(const uint32_t *w, size_t nw,
                              vka_csimg_site *sites, int max_sites, int *nsites,
                              size_t *out_nw, char *err, size_t errn);
 // PEANUTS end
+
+// PEANUTS begin: a layered geometry shader done in the vertex shader (vka_spvpatch.c vka_spv_gs_to_vs)
+typedef struct {
+    uint64_t key;         // the geometry shader
+    uint8_t faces;        // 6: every triangle to layers 0-5, layer f through matrix f; 1: the layer is the vertex shader's output layer_loc.x (its bits as an int), the position its own
+    uint8_t wloc, to;     // faces 6: the vertex output holding the world position, and the location the pixel shader reads that at (wloc again: at none other)
+    uint8_t layer_loc;    // faces 1
+    uint16_t mat;         // faces 6: the first row of matrix 0 in the uniform block, in vec4s (4 rows a matrix)
+    uint16_t bind;        // faces 6: that block's binding in set 0 (the geometry stage's own)
+} vka_gsvs;
+const vka_gsvs *vka_gsvs_find(uint64_t gs_key);   // NULL: not one of them
+uint32_t *vka_spv_gs_to_vs(const uint32_t *w, size_t nw, const vka_gsvs *g, size_t *out_nw, char *err, size_t errn);
+// PEANUTS end

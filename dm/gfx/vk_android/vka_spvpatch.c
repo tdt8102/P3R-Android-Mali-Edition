@@ -2315,3 +2315,134 @@ done:
     return o.w;
 }
 // PEANUTS end
+
+// PEANUTS begin: vka_spv_gs_to_vs: a geometry shader that only picks the layer, done in the vertex shader (VkPhysicalDeviceVulkan12Features::shaderOutputLayer).
+// Mali has no geometry stage: PanVK runs one in compute (vertices to memory, the geometry shader over every primitive, then a draw of what it wrote). Persona 3 Reload on the
+// Mali-G925, Tartarus 2F, 2026-12-25: with every draw that has a geometry shader left out a frame's GPU time went from 53.4 to 37.9 ms; two point light shadow passes of
+// 256x256x6 took 14-15 ms where the same 42,000 vertices in a one-layer pass took 0.2. All of the title's geometry shaders but one do one of two things (each run over random
+// inputs in an interpreter, every output compared):
+//  - UE4's OnePassPointShadow: the triangle to each cube face f, position = ViewProjection[f] * world position, the other outputs copied. The per-face test in front only drops
+//    triangles outside that face's clip volume, which clipping does too. Here: 6 instances an instance, face = instance index % 6 (instance-rate inputs step 6 times slower:
+//    vka_draw.c), with no base instance
+//  - UE4's volume writes (WriteToSlice): the triangle as it is, the layer from a vertex output
+// The table's numbers are those shaders' (title 040091C0232EE000). The vertex module gets a Layer output and, before every return of its entry function, the position and
+// layer; the world position's Location trades places with `to` where the pixel shader reads it elsewhere. Refused (NULL, the reason in err): a shader that reads its instance index
+// (faces 6), lacks one of the outputs as a vec4 of floats, or has no uniform block of vec4s to take the block's type from
+const vka_gsvs *vka_gsvs_find(uint64_t k) {
+    static const vka_gsvs t[] = {
+        {0x4ed8af8d7f431838ull, 6, 0, 0, 0, 29, 193}, {0x561e214e0bd048e4ull, 6, 5, 4, 0, 29, 193}, {0x5cdb4a65c8b95e3dull, 6, 5, 4, 0, 29, 193},
+        {0x72bc8ff8f6511d69ull, 6, 4, 3, 0, 29, 193}, {0x7533215598f9453aull, 6, 4, 4, 0, 29, 193}, {0x8081be7554e34a06ull, 6, 5, 4, 0, 29, 193},
+        {0x87e85961774f42b2ull, 6, 6, 5, 0, 29, 193}, {0xa590aa54200a6c11ull, 6, 3, 2, 0, 29, 193}, {0xb9bf8116f3752a85ull, 6, 7, 6, 0, 29, 193},
+        {0xd7c3c17e9ea573acull, 6, 5, 4, 0, 29, 193}, {0xf33f6acbc16a7520ull, 6, 4, 3, 0, 29, 193},
+        {0x5434b4736591befeull, 1, 0, 0, 1, 0, 0}};
+    for (size_t i = 0; i < sizeof t / sizeof *t; i++) if (t[i].key == k) return &t[i];
+    return NULL;
+}
+enum { OpCapabilityV = 17, OpExtensionV = 10, OpReturnV = 253, OpCompositeExtractV = 81, OpCompositeInsertV = 82, OpFAddV = 129, OpIMulV = 132, OpSModV = 139, OpFMulV = 133, OpVectorTimesScalarV = 142,
+       CapViewportIndexLayer = 5254, BILayer = 9 };
+uint32_t *vka_spv_gs_to_vs(const uint32_t *w, size_t nw, const vka_gsvs *g, size_t *out_nw, char *err, size_t errn) {
+#undef FAIL
+#define FAIL(...) do { snprintf(err, errn, __VA_ARGS__); goto fail; } while (0)
+#define PUT(...) do { const uint32_t _x[] = {__VA_ARGS__}; if (!put_n(&o, _x, sizeof _x / 4)) FAIL("out of memory"); } while (0)
+#define INS(op, ...) do { const uint32_t _y[] = {0, __VA_ARGS__}; uint32_t _h = (uint32_t)(sizeof _y / 4) << 16 | (op); if (!put(&o, _h) || !put_n(&o, _y + 1, sizeof _y / 4 - 1)) FAIL("out of memory"); } while (0)
+    spvmod_t M; vec_t o = {0}; uint32_t *loc = NULL, entry = 0, gldepth = 0, posblk = 0; size_t ep_at = 0, first_annot = 0, first_fn = 0, last_cap = 0; int cube = g->faces > 1;
+    err[0] = 0;
+    if (!smod_open(&M, w, nw)) FAIL("not SPIR-V");
+    if (!(loc = malloc(M.bound * 4))) FAIL("out of memory");
+    for (uint32_t i = 0; i < M.bound; i++) loc[i] = ~0u;
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16;
+        if (op == OpFunction) { first_fn = i; break; }
+        if (op == OpCapabilityV) last_cap = i;
+        if (op == OpEntryPoint) { if (w[i + 1] != 0 || ep_at) FAIL("not one vertex entry point"); ep_at = i; entry = w[i + 2]; }
+        if (is_annot(op) && !first_annot) first_annot = i;
+        if (op == OpDecorate && len >= 4) {
+            if (w[i + 2] == DecLocation) loc[w[i + 1]] = w[i + 3];
+            else if (w[i + 2] == DecSpecId && w[i + 3] == 0) gldepth = w[i + 1];   // DMSH_VK_SPEC_GL_DEPTH
+            else if (w[i + 2] == DecBuiltIn && w[i + 3] == BILayer) FAIL("the shader writes a layer");
+            else if (w[i + 2] == DecBuiltIn && w[i + 3] == BIInstanceIndex && cube) FAIL("the shader reads its instance index");
+        }
+        if (op == OpMemberDecorateL && len >= 5 && w[i + 2] == 0 && w[i + 3] == DecBuiltIn && w[i + 4] == BIPositionL) posblk = w[i + 1];
+        i += len;
+    }
+    if (!first_fn || !ep_at || !first_annot || !last_cap) FAIL("no function, entry point, decoration or capability");
+    // Types, the outputs and the block type
+    uint32_t t_f = 0, t_v4 = 0, t_i = 0, t_b = 0, p_ov4 = 0, wv = 0, tv = 0, lv = 0, posv = 0, p_blk = 0;
+    for (uint32_t t = 1; t < M.bound; t++) {
+        if (M.op[t] == OpTypeFloat && M.a1[t] == 32) t_f = t;
+        else if (M.op[t] == OpTypeInt && M.a1[t] == 32 && M.a2[t]) t_i = t;
+    }
+    for (uint32_t t = 1; t < M.bound; t++) if (M.op[t] == OpTypeVector && M.a1[t] == t_f && M.a2[t] == 4) t_v4 = t;
+    for (uint32_t t = 1; t < M.bound; t++) if (M.op[t] == OpTypePointer && M.a1[t] == SCOutput && M.a2[t] == t_v4) p_ov4 = t;
+    if (!t_f || !t_i || !t_v4 || !p_ov4) FAIL("no float, int or output vec4 type");
+    for (uint32_t v = 1; v < M.bound; v++) {
+        if (M.op[v] != OpVariable) continue;
+        uint32_t pt = M.a1[v], te = pt < M.bound ? M.a2[pt] : 0; if (!te || te >= M.bound) continue;
+        if (M.a2[v] == SCOutput && te == posblk) posv = v;
+        if (M.a2[v] == SCOutput && te == t_v4 && loc[v] < 32) { if (loc[v] == g->wloc) wv = v; if (loc[v] == g->to) tv = v; if (loc[v] == g->layer_loc) lv = v; }
+        // a uniform block whose one member is an array of vec4s, as every constant buffer of the translator is
+        if (M.a2[v] == SCUniform && M.op[te] == OpTypeStruct && !M.a2[te] && M.a1[te] < M.bound && M.op[M.a1[te]] == OpTypeArrayL && M.a1[M.a1[te]] == t_v4) p_blk = pt;
+    }
+    if (!posv) FAIL("no position output");
+    if (cube ? !wv : !lv) FAIL("no vec4 output at location %u", cube ? g->wloc : g->layer_loc);
+    if (cube && !p_blk) FAIL("no uniform block of vec4s");
+    uint32_t nb = M.bound;
+    const uint32_t v_layer = nb++, p_oi = nb++, v_inst = cube ? nb++ : 0, p_ii = cube ? nb++ : 0, v_mat = cube ? nb++ : 0, p_uv4 = cube ? nb++ : 0;
+    const uint32_t c0 = nb++, c_n = cube ? nb++ : 0, c4 = cube ? nb++ : 0, c_half = cube ? nb++ : 0; uint32_t c_row[4] = {0};
+    for (int k = 0; cube && k < 4; k++) c_row[k] = nb++;
+    // The module with the additions
+    if (!put_n(&o, w, 5)) FAIL("out of memory");
+    int in_entry = 0;
+    for (size_t i = 5; i < nw;) {
+        uint32_t op = w[i] & 0xffff, len = w[i] >> 16; const uint32_t *in = w + i;
+        if (!len || i + len > nw) FAIL("bad instruction at word %zu", i);
+        if (i == first_annot) {
+            INS(OpDecorate, v_layer, DecBuiltIn, BILayer);
+            if (cube) { INS(OpDecorate, v_inst, DecBuiltIn, BIInstanceIndex); INS(OpDecorate, v_mat, 34 /* DescriptorSet */, 0); INS(OpDecorate, v_mat, DecBinding, g->bind); }
+        }
+        if (i == first_fn) {
+            INS(OpTypePointer, p_oi, SCOutput, t_i); INS(OpVariable, p_oi, v_layer, SCOutput); INS(OpConstant, t_i, c0, 0);
+            if (cube) {
+                INS(OpTypePointer, p_ii, SCInput, t_i); INS(OpVariable, p_ii, v_inst, SCInput); INS(OpVariable, p_blk, v_mat, SCUniform); INS(OpTypePointer, p_uv4, SCUniform, t_v4);
+                INS(OpConstant, t_i, c_n, g->faces); INS(OpConstant, t_i, c4, 4); INS(OpConstant, t_f, c_half, 0x3f000000);
+                for (uint32_t k = 0; k < 4; k++) INS(OpConstant, t_i, c_row[k], g->mat + k);
+                if (gldepth) for (size_t j = 5; j < first_fn; j += w[j] >> 16) if ((w[j] & 0xffff) == OpTypeBool) t_b = w[j + 1];
+            }
+        }
+        if (i == ep_at) {
+            size_t at = o.n; if (!put_n(&o, in, len) || !put(&o, v_layer) || (cube && !put(&o, v_inst))) FAIL("out of memory");
+            o.w[at] = (uint32_t)(o.n - at) << 16 | OpEntryPoint; i += len; continue;
+        }
+        if (op == OpFunction) in_entry = in[2] == entry;
+        if (cube && g->to != g->wloc && op == OpDecorate && len >= 4 && in[2] == DecLocation && (in[1] == wv || (tv && in[1] == tv))) { INS(OpDecorate, in[1], DecLocation, in[1] == wv ? g->to : g->wloc); i += len; continue; }
+        if (op == OpReturnV && in_entry && !cube) {
+            uint32_t v = nb++, x = nb++, l = nb++;
+            INS(OpLoad, t_v4, v, lv); INS(OpCompositeExtractV, t_f, x, v, 0); INS(OpBitcast, t_i, l, x); INS(OpStore, v_layer, l);
+        } else if (op == OpReturnV && in_entry) {
+            uint32_t v = nb++, ii = nb++, face = nb++, fo = nb++, sum = 0;
+            INS(OpLoad, t_v4, v, wv); INS(OpLoad, t_i, ii, v_inst); INS(OpSModV, t_i, face, ii, c_n); INS(OpIMulV, t_i, fo, face, c4);
+            for (uint32_t k = 0; k < 4; k++) {
+                uint32_t ix = nb++, p = nb++, row = nb++, x = nb++, m = nb++;
+                INS(OpIAdd, t_i, ix, fo, c_row[k]); INS(OpAccessChain, p_uv4, p, v_mat, c0, ix); INS(OpLoad, t_v4, row, p); INS(OpCompositeExtractV, t_f, x, v, k); INS(OpVectorTimesScalarV, t_v4, m, row, x);
+                if (!k) sum = m; else { uint32_t s = nb++; INS(OpFAddV, t_v4, s, sum, m); sum = s; }
+            }
+            if (gldepth && t_b) {   // the GL depth convention (DMSH_VK_SPEC_GL_DEPTH), as the module's own position has it: z' = z / 2 + w / 2
+                uint32_t z = nb++, ww = nb++, a = nb++, h = nb++, s = nb++, r = nb++;
+                INS(OpCompositeExtractV, t_f, z, sum, 2); INS(OpCompositeExtractV, t_f, ww, sum, 3); INS(OpFAddV, t_f, a, z, ww); INS(OpFMulV, t_f, h, a, c_half);
+                INS(OpSelect, t_f, s, gldepth, h, z); INS(OpCompositeInsertV, t_v4, r, s, sum, 2); sum = r;
+            }
+            uint32_t pp = nb++; INS(OpAccessChain, p_ov4, pp, posv, c0); INS(OpStore, pp, sum); INS(OpStore, v_layer, face);
+        }
+        if (!put_n(&o, in, len)) FAIL("out of memory");
+        if (i == last_cap) { INS(OpCapabilityV, CapViewportIndexLayer); const char x[36] = "SPV_EXT_shader_viewport_index_layer"; uint32_t e[10]; e[0] = 10u << 16 | OpExtensionV; memcpy(e + 1, x, 36); if (!put_n(&o, e, 10)) FAIL("out of memory"); }
+        i += len;
+    }
+    o.w[3] = nb;
+    smod_close(&M); free(loc); *out_nw = o.n; return o.w;
+fail:
+    smod_close(&M); free(loc); free(o.w); return NULL;
+#undef INS
+#undef PUT
+#undef FAIL
+}
+// PEANUTS end

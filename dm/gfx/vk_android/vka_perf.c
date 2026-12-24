@@ -83,6 +83,49 @@ static void session_update(void) {   // g_mu held
     if (!g_s) { static int n; if (n++ < 2) VRED("ADPF session of %d threads not made", g_nt); }
     else VLOG("ADPF session%s: %d threads, target %.2f ms", pipe ? " (graphics pipeline)" : "", g_nt, g_target / 1e6);
 }
+// PEANUTS begin: DM_VK_CPUSAMP=<ms> (live, diagnostic): the calling thread's stack 1000 times a second of its CPU time for that long, by a timer signal to it alone; then written
+// to $DM_TEMP/cpusamp.txt, a line a sample: library+offset of each frame, innermost first (llvm-symbolizer on the unstripped library names them). For phones whose
+// perf events are closed to simpleperf. The walk follows frame pointers inside the thread's own stack
+#include <signal.h>
+#include <ucontext.h>
+#include <sys/syscall.h>
+enum { CS_N = 16384, CS_D = 14 };
+static struct { uintptr_t pc[CS_D]; uint8_t n; } *g_cs; static _Atomic int g_cs_n, g_cs_on; static uintptr_t g_cs_lo, g_cs_hi; static timer_t g_cs_t; static int g_cs_ms;
+static void cs_sig(int s, siginfo_t *si, void *uc) {
+    (void)s; (void)si;
+    if (!atomic_load_explicit(&g_cs_on, memory_order_relaxed)) return;
+    int i = atomic_fetch_add(&g_cs_n, 1); if (i >= CS_N) return;
+    const mcontext_t *m = &((ucontext_t *)uc)->uc_mcontext; int n = 0; uintptr_t fp = m->regs[29];
+    g_cs[i].pc[n++] = m->pc; g_cs[i].pc[n++] = m->regs[30];
+    while (n < CS_D && fp >= g_cs_lo && fp + 16 <= g_cs_hi && !(fp & 15)) { uintptr_t nx = ((uintptr_t *)fp)[0], lr = ((uintptr_t *)fp)[1]; if (!lr) break; g_cs[i].pc[n++] = lr & 0x7fffffffffull; if (nx <= fp) break; fp = nx; }
+    g_cs[i].n = (uint8_t)n;
+}
+static void *cs_end(void *u) {
+    (void)u; usleep((useconds_t)g_cs_ms * 1000u); atomic_store(&g_cs_on, 0); timer_delete(g_cs_t); usleep(20000);
+    const char *t = getenv("DM_TEMP"); char p[600]; snprintf(p, sizeof p, "%s/cpusamp.txt", t ? t : "/data/local/tmp");
+    int n = atomic_load(&g_cs_n); if (n > CS_N) n = CS_N;
+    FILE *f = fopen(p, "we"); if (!f) { VRED("cpu samples: %s not writable", p); return NULL; }
+    for (int i = 0; i < n; i++) { for (int k = 0; k < g_cs[i].n; k++) { Dl_info d; if (dladdr((void *)g_cs[i].pc[k], &d) && d.dli_fname) { const char *b = strrchr(d.dli_fname, '/'); fprintf(f, "%s%s+%zx", k ? " " : "", b ? b + 1 : d.dli_fname, (size_t)(g_cs[i].pc[k] - (uintptr_t)d.dli_fbase)); }
+                                                                        else fprintf(f, "%s?+%zx", k ? " " : "", (size_t)g_cs[i].pc[k]); } fputc('\n', f); }
+    fclose(f); VLOG("cpu samples: %d in %s", n, p); return NULL;
+}
+void vka_cpusamp_tick(void) {
+    static uint32_t gen = ~0u; static char last[24]; uint32_t g = atomic_load_explicit(&vka_env_gen, memory_order_relaxed);
+    if (g == gen) return;
+    gen = g; const char *e = getenv("DM_VK_CPUSAMP"); if (!e) e = "";
+    if (!strncmp(last, e, sizeof last - 1)) return;
+    snprintf(last, sizeof last, "%s", e); int ms = atoi(e); if (ms <= 0 || ms > 20000 || atomic_load(&g_cs_on)) return;
+    if (!g_cs && !(g_cs = calloc(CS_N, sizeof *g_cs))) return;
+    pthread_attr_t a; void *sp; size_t sz; if (pthread_getattr_np(pthread_self(), &a)) return;
+    pthread_attr_getstack(&a, &sp, &sz); pthread_attr_destroy(&a); g_cs_lo = (uintptr_t)sp; g_cs_hi = g_cs_lo + sz;
+    struct sigaction sa = {.sa_flags = SA_SIGINFO | SA_RESTART | SA_ONSTACK, .sa_sigaction = cs_sig}; int sig = SIGRTMIN + 11; if (sigaction(sig, &sa, NULL)) return;
+    struct sigevent ev; memset(&ev, 0, sizeof ev); ev.sigev_notify = SIGEV_THREAD_ID; ev.sigev_signo = sig; ev.sigev_notify_thread_id = gettid();
+    if (timer_create(CLOCK_THREAD_CPUTIME_ID, &ev, &g_cs_t)) { VRED("cpu samples: no timer"); return; }
+    atomic_store(&g_cs_n, 0); g_cs_ms = ms; atomic_store(&g_cs_on, 1);
+    struct itimerspec it = {{0, 1000000}, {0, 1000000}}; timer_settime(g_cs_t, 0, &it, NULL);
+    pthread_t th; if (!pthread_create(&th, NULL, cs_end, NULL)) pthread_detach(th);
+}
+// PEANUTS end
 // The calling thread takes part in frames: into the session (once)
 void vka_perf_thread(int nice) {
     static __thread int in;
