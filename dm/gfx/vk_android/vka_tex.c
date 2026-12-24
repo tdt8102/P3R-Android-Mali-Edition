@@ -5227,7 +5227,7 @@ int vka_tex_id_pending(int id) {
     pthread_mutex_unlock(&g_tmu);
     return r;
 }
-// PEANUTS begin: a buffer texture's image made with a draw pass open (DM_VK_TBUF_INPASS, live; default 1 on Mali-G925, 0 elsewhere). Suspected, not measured: Persona 3 Reload registers a new buffer
+// PEANUTS begin: a buffer texture's image made with a draw pass open (DM_VK_TBUF_INPASS, live; default 1 on Mali-G925, 0 elsewhere). Measured 2026-12-25, Tartarus entrance, same view: 15.9 -> 20.4 fps, GPU 57.7 -> 44.0 ms. Persona 3 Reload registers a new buffer
 // texture over its bone ring for nearly every skinned draw, and make_images ends the pass before each. Seen: ~80 passes of one draw in the depth prepass, each a store and a load of
 // the targets on a tiler. Such a texture needs nothing in the submission's own command buffer: it takes the live image of the same storage, or its first content goes to the
 // upload batch, which the queue runs before this part. 1 = made here; 0 = the caller ends the pass and makes it as before
