@@ -3645,7 +3645,10 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
     // PEANUTS begin: DM_VK_GS_VS (live; default 1 on Mali, 0 elsewhere): a draw whose geometry shader only picks the layer goes without it (vka_spvpatch.c vka_spv_gs_to_vs).
     // A cube's 6 faces are 6 instances an instance, so its instance-rate streams step 6 times slower (below) and it has no base instance. The rest keep the geometry shader
     uint32_t gv = 0;
-    if (sh[2] && sh[2]->gsvs && !mesh && VKA_ENV("DM_VK_GS_VS", V.props.vendorID == 0x13b5)) {
+    // The volume writes (faces 1) only with DM_VK_GS_VS=2: with them in the vertex shader Persona 3 Reload's lit fog took garbage colours for single frames on the Mali-G925
+    // (Tartarus, 2026-12-25: 11 white or coloured flashes in 125 s recorded with the rewrite on, none in 150 s with it off; the cause below it is not known)
+    const int gsl = sh[2] && sh[2]->gsvs && !mesh ? VKA_ENV("DM_VK_GS_VS", V.props.vendorID == 0x13b5) : 0;
+    if (gsl > 0 && (sh[2]->gsvs->faces > 1 || gsl > 1)) {
         const vka_gsvs *g = sh[2]->gsvs; static _Atomic uint64_t nv, ng;
         int ok = !ind && !tfc && !k.gs_fx && !(k.tex_u[0] | k.tex_s[0]) && !sh[3] && !sh[4] && !d->rast_discard
                  && (topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN)
