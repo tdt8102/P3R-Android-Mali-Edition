@@ -1688,7 +1688,7 @@ static uint64_t g_tbs_place, g_tbs_static, g_tbs_back, g_tbs_dyn, g_tbs_gpu;   /
 enum { TBS_CAP = 8192, TBS_MAX = 7168 };
 static vktb_static g_tbs_e[TBS_CAP];
 static vktb_stable g_tbs = {g_tbs_e, TBS_CAP, TBS_MAX, 0, 0, 0, 0, 0};   // PEANUTS: the ranges watched (vka_tbuf.h vktb_static_get)
-static uint64_t g_tsh_n[5]; static int g_ntsh;   // PEANUTS: DM_VK_TBUF_SHADOW (tbuf_shadow)
+static uint64_t g_tsh_n[5], g_tsh_why[6]; static int g_ntsh;   // PEANUTS: DM_VK_TBUF_SHADOW (tbuf_shadow)
 void vka_tbuf_stats(char *b, size_t n, double frames) {   // since the last line
     static uint64_t c0, h0, b0, m0, r0, p0;
     int k = snprintf(b, n, "texel buffers per frame: %.1f views made in place (table started again %.2f times), %.1f copies of the CPU's bytes (%.2f MB), %.1f bindings of a copy made earlier in the submission",
@@ -1698,8 +1698,9 @@ void vka_tbuf_stats(char *b, size_t n, double frames) {   // since the last line
         snprintf(b + k, n - (size_t)k, "; tbuf static: %.1f bindings in place, %u ranges watched, %llu static, %llu back to copies after a CPU or GPU write, %llu refilled (copied), %llu GPU writes seen, %llu not watched (table full), table rebuilt %llu times (%llu ranges dropped)",
                  (g_tbs_place - p0) / frames, g_tbs.n, (unsigned long long)g_tbs_static, (unsigned long long)g_tbs_back, (unsigned long long)g_tbs_dyn, (unsigned long long)g_tbs_gpu,
                  (unsigned long long)g_tbs.full, (unsigned long long)g_tbs.rebuilds, (unsigned long long)g_tbs.dropped);
-    if (k > 0 && (size_t)k < n) { size_t l = strlen(b); snprintf(b + l, n - l, "; read as images over the submission's copy (DM_VK_TBUF_SHADOW): %.1f bindings, %.1f images made, %.2f MB copied in %.1f blocks (%d kept), %.1f not",
-                                                             g_tsh_n[0] / frames, g_tsh_n[1] / frames, g_tsh_n[2] / frames / 1e6, g_tsh_n[3] / frames, g_ntsh, g_tsh_n[4] / frames); memset(g_tsh_n, 0, sizeof g_tsh_n); }
+    if (k > 0 && (size_t)k < n) { size_t l = strlen(b); snprintf(b + l, n - l, "; read as images over the submission's copy (DM_VK_TBUF_SHADOW): %.1f bindings, %.1f images made, %.2f MB copied in %.1f blocks (%d kept), %.1f not (class %.1f, size %.1f, start %.1f, long-lived %.1f, format %.1f, no block %.1f)",
+                                                             g_tsh_n[0] / frames, g_tsh_n[1] / frames, g_tsh_n[2] / frames / 1e6, g_tsh_n[3] / frames, g_ntsh, g_tsh_n[4] / frames,
+                                                             g_tsh_why[0] / frames, g_tsh_why[1] / frames, g_tsh_why[2] / frames, g_tsh_why[3] / frames, g_tsh_why[4] / frames, g_tsh_why[5] / frames); memset(g_tsh_n, 0, sizeof g_tsh_n); memset(g_tsh_why, 0, sizeof g_tsh_why); }
     c0 = g_tbc_copies; h0 = g_tbc_hits; b0 = g_tbc_bytes; m0 = g_tbv_made; r0 = g_tbv_restarts; p0 = g_tbs_place;
 }
 // PEANUTS begin: static texel buffers (DM_VK_TBUF_STATIC, live, default 1 for every game since the owner decision of 2026-12-07, 0 the old copies; vka_tbuf.h vktb_static_step2). A read-only texel buffer tbuf_view would copy although it can be
@@ -1914,7 +1915,17 @@ enum { TSH_BYTES = 1 << 20, TSH_SPAN = 2 << 20, TSH_PAGE = 4096, TSH_ROW = 16384
 typedef struct { uint32_t off, elems; VkFormat f; VkImage img; VkImageView v; } tsh_img;
 typedef struct { VkDeviceMemory mem; uint8_t *p; uint64_t lo, sub, fence, seq; int ni; tsh_img im[TSH_IMG]; uint8_t have[TSH_SPAN / TSH_PAGE]; } tsh_blk;
 static tsh_blk *g_tsh[TSH_N];
-static struct { uint64_t serial, first; } g_tsh_age[4096];
+static struct { uint64_t serial, first, up, until; uint32_t ups; } g_tsh_age[4096];
+static unsigned tsh_slot(uint64_t serial) { return (unsigned)((serial * 0x9e3779b97f4a7c15ull) >> 52); }
+// A buffer texture's own image was filled again (vka_tex.c upload_rows_tracked): n of its size bytes. One the game writes again and again, most of it each time, is read over the
+// submission's copy as a short-lived one is, for TSH_HOLD frames; then its own image is tried again (its pages' writes since its last upload are still known)
+enum { TSH_HOLD = 240 };
+void vka_tsh_note(uint64_t serial, uint64_t n, uint64_t size) {
+    typeof(g_tsh_age[0]) *e = &g_tsh_age[tsh_slot(serial)]; uint64_t fr = vka_frame();
+    if (e->serial != serial || n * 2 < size || (e->up == fr && e->ups)) return;
+    if (fr - e->up > 4) e->ups = 0;
+    e->up = fr; if (++e->ups >= 3) { e->until = fr + TSH_HOLD; e->ups = 0; }
+}
 static struct { int tid; uint8_t dim; VkImageView v; VkFormat f; } g_tsh_memo[32]; static int g_ntsh_memo;   // this draw's answers
 /* g_tsh_n: declared above vka_tbuf_stats */   // bindings, images made, bytes copied, blocks started, refused (since the last statistics line)
 static void tsh_free_imgs(tsh_blk *b) { for (int i = 0; i < b->ni; i++) { vk.vkDestroyImageView(V.dev, b->im[i].v, NULL); vk.vkDestroyImage(V.dev, b->im[i].img, NULL); } b->ni = 0; }
@@ -1989,13 +2000,18 @@ static VkImageView tbuf_shadow(int tid, uint8_t dim, VkFormat *fmt) {   // VK_NU
     uint64_t addr, serial; uint32_t elems; int format; vka_fmt f; VkImageView v = VK_NULL_HANDLE;
     if (!vka_tex_id_buffer_serial(tid, &addr, &elems, &format, &serial) || !elems || !vka_fmt_of(format, &f) || f.bw != 1 || f.bh != 1 || f.kind >= 3 || !f.bpb || f.bpb > 16) return VK_NULL_HANDLE;
     uint64_t n = (uint64_t)elems * f.bpb, fr = vka_frame();
-    int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0, a = (int)((serial * 0x9e3779b97f4a7c15ull) >> 52);
-    if (g_tsh_age[a].serial != serial) { g_tsh_age[a].serial = serial; g_tsh_age[a].first = fr; }
-    if (want == f.kind && n <= TSH_BYTES && !(addr & 63) && fr - g_tsh_age[a].first < TSH_AGE && tsh_format(&f)) {
+    int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0, a = (int)tsh_slot(serial);
+    if (g_tsh_age[a].serial != serial) { memset(&g_tsh_age[a], 0, sizeof g_tsh_age[a]); g_tsh_age[a].serial = serial; g_tsh_age[a].first = fr; }
+    int no = want != f.kind ? 0 : n > TSH_BYTES ? 1 : (addr & 63) ? 2 : fr - g_tsh_age[a].first >= TSH_AGE && fr >= g_tsh_age[a].until ? 3 : !tsh_format(&f) ? 4 : -1;
+    if (no < 0) {
         tsh_blk *b = tsh_block(addr, n);
         if (b && tsh_fill(b, addr, n) && (v = tsh_image(b, (uint32_t)(addr - b->lo), elems, &f))) b->fence = vka_fence_last() + 1;
+        if (v && VKA_ENV("DM_VK_TBUF_SHADOW", 1) == 2) {   // the check: are the window's first bytes (the draw's own bones) still those the block holds
+            static uint8_t t[4096]; static uint64_t nc, nd; uint64_t m = n < sizeof t ? n : sizeof t; nc++;
+            if (cpu_read(addr, t, (size_t)m) && memcmp(t, b->p + (addr - b->lo), (size_t)m)) { uint32_t o = 0; while (t[o] == b->p[addr - b->lo + o]) o++; if (++nd <= 40 || !(nd & 255)) VLOG("buffer texture window %#llx: byte %u differs from the submission's copy (%llu of %llu windows; frame %llu)", (unsigned long long)addr, o, (unsigned long long)nd, (unsigned long long)nc, (unsigned long long)fr); }
+            if (!(nc & 16383)) VLOG("buffer texture windows checked: %llu, %llu differ", (unsigned long long)nc, (unsigned long long)nd); }
     }
-    g_tsh_n[v ? 0 : 4]++;
+    g_tsh_n[v ? 0 : 4]++; if (!v) g_tsh_why[no < 0 ? 5 : no]++;
     { static int nl; if (nl < 40) { nl++; VLOG("buffer texture ID %d serial %llu at %#llx: %u elements of VkFormat %d read as class %d: %s (DM_VK_TBUF_SHADOW)", tid, (unsigned long long)serial, (unsigned long long)addr, elems, (int)f.view, want, v ? "over the submission's copy" : "an image of its own"); } }
     if (v && g_ntsh_memo < 32) { g_tsh_memo[g_ntsh_memo].tid = tid; g_tsh_memo[g_ntsh_memo].dim = dim; g_tsh_memo[g_ntsh_memo].v = v; g_tsh_memo[g_ntsh_memo++].f = f.view; }
     if (fmt && v) *fmt = f.view;

@@ -1492,6 +1492,7 @@ static int upload_rows_tracked(vka_img *im, const tex_t *t, VkCommandBuffer cb, 
         uint64_t before = g_rows_up;
         if (!tbuf_update(im, t, cb, r0, r1, old)) tbuf_rows_copy(im, t, cb, r0, r1, &g_rows_up);
         g_tb_sent += g_rows_up - before;
+        { void vka_tsh_note(uint64_t serial, uint64_t n, uint64_t size); vka_tsh_note(t->serial, g_rows_up - before, t->L.size); }   // PEANUTS: DM_VK_TBUF_SHADOW
         return 1;
     }
     vka_span s; if (!vka_scratch(pitch * (r1 - r0), 16, &s)) return 1;
