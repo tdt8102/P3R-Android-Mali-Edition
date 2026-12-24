@@ -2319,7 +2319,7 @@ done:
 // PEANUTS begin: vka_spv_gs_to_vs: a geometry shader that only picks the layer, done in the vertex shader (VkPhysicalDeviceVulkan12Features::shaderOutputLayer).
 // Mali has no geometry stage: PanVK runs one in compute (vertices to memory, the geometry shader over every primitive, then a draw of what it wrote). Persona 3 Reload on the
 // Mali-G925, Tartarus 2F, 2026-12-25: with every draw that has a geometry shader left out a frame's GPU time went from 53.4 to 37.9 ms; two point light shadow passes of
-// 256x256x6 took 14-15 ms where the same 42,000 vertices in a one-layer pass took 0.2. All of the title's geometry shaders but one do one of two things (each run over random
+// 256x256x6 took 14-15 ms where the same 42,000 vertices in a one-layer pass took 0.2. All of the game file's 71 geometry shaders but four do one of two things (each run over random
 // inputs in an interpreter, every output compared):
 //  - UE4's OnePassPointShadow: the triangle to each cube face f, position = ViewProjection[f] * world position, the other outputs copied. The per-face test in front only drops
 //    triangles outside that face's clip volume, which clipping does too. Here: 6 instances an instance, face = instance index % 6 (instance-rate inputs step 6 times slower:
@@ -2329,11 +2329,29 @@ done:
 // layer; the world position's Location trades places with `to` where the pixel shader reads it elsewhere. Refused (NULL, the reason in err): a shader that reads its instance index
 // (faces 6), lacks one of the outputs as a vec4 of floats, or has no uniform block of vec4s to take the block's type from
 const vka_gsvs *vka_gsvs_find(uint64_t k) {
-    static const vka_gsvs t[] = {
-        {0x4ed8af8d7f431838ull, 6, 0, 0, 0, 29, 193}, {0x561e214e0bd048e4ull, 6, 5, 4, 0, 29, 193}, {0x5cdb4a65c8b95e3dull, 6, 5, 4, 0, 29, 193},
-        {0x72bc8ff8f6511d69ull, 6, 4, 3, 0, 29, 193}, {0x7533215598f9453aull, 6, 4, 4, 0, 29, 193}, {0x8081be7554e34a06ull, 6, 5, 4, 0, 29, 193},
-        {0x87e85961774f42b2ull, 6, 6, 5, 0, 29, 193}, {0xa590aa54200a6c11ull, 6, 3, 2, 0, 29, 193}, {0xb9bf8116f3752a85ull, 6, 7, 6, 0, 29, 193},
-        {0xd7c3c17e9ea573acull, 6, 5, 4, 0, 29, 193}, {0xf33f6acbc16a7520ull, 6, 4, 3, 0, 29, 193},
+    static const vka_gsvs t[] = {   // the 66 cube ones of the 71 geometry shaders in the game file, then its volume write
+        {0x072cb2b5d9f18573ull, 6, 10, 9, 0, 29, 193}, {0x080bfb9f59db6e70ull, 6, 6, 5, 0, 29, 193}, {0x13155dd64b3c2b43ull, 6, 11, 10, 0, 29, 193},
+        {0x1b751e2e68d15b75ull, 6, 9, 8, 0, 29, 193}, {0x22a592bad4354045ull, 6, 10, 9, 0, 29, 193}, {0x2361b16752f01198ull, 6, 10, 9, 0, 29, 193},
+        {0x2e916beb1b0f20e6ull, 6, 13, 12, 0, 29, 193}, {0x3026d3b25586faaaull, 6, 6, 5, 0, 29, 193}, {0x306aa20333e10d90ull, 6, 7, 6, 0, 29, 193},
+        {0x349d52107cbc13f7ull, 6, 5, 4, 0, 29, 193}, {0x37038dd8582fe43eull, 6, 9, 8, 0, 29, 193}, {0x3744f0c81d205623ull, 6, 9, 8, 0, 29, 193},
+        {0x3784788cc13e5e23ull, 6, 4, 3, 0, 29, 193}, {0x3ab083e25628ad0full, 6, 9, 8, 0, 29, 193}, {0x4068315d3bf4a013ull, 6, 7, 6, 0, 29, 193},
+        {0x438382da3dd74257ull, 6, 10, 9, 0, 29, 193}, {0x475f8386d20b41d2ull, 6, 4, 3, 0, 29, 193}, {0x4b2457ee328fa780ull, 6, 10, 9, 0, 29, 193},
+        {0x4ed8af8d7f431838ull, 6, 0, 0, 0, 29, 193}, {0x507a1cb53c3f00bdull, 6, 8, 7, 0, 29, 193}, {0x53aa09d35b829c0full, 6, 4, 3, 0, 29, 193},
+        {0x5440dfb431aca275ull, 6, 12, 11, 0, 29, 193}, {0x54c7cb11260200a5ull, 6, 6, 5, 0, 29, 193}, {0x561e214e0bd048e4ull, 6, 5, 4, 0, 29, 193},
+        {0x589f77c7d03585a3ull, 6, 5, 4, 0, 29, 193}, {0x590ffc0107b0a502ull, 6, 8, 7, 0, 29, 193}, {0x5cdb4a65c8b95e3dull, 6, 5, 4, 0, 29, 193},
+        {0x68bb478b53d312d9ull, 6, 4, 3, 0, 29, 193}, {0x6b8f4e0d84a445f4ull, 6, 11, 10, 0, 29, 193}, {0x72bc8ff8f6511d69ull, 6, 4, 3, 0, 29, 193},
+        {0x7533215598f9453aull, 6, 4, 4, 0, 29, 193}, {0x76950b7cc36ae192ull, 6, 12, 11, 0, 29, 193}, {0x7db40eac7785ddcdull, 6, 5, 4, 0, 29, 193},
+        {0x8081be7554e34a06ull, 6, 5, 4, 0, 29, 193}, {0x80b9f422e2564120ull, 6, 10, 9, 0, 29, 193}, {0x85ac2d10c5589f07ull, 6, 5, 4, 0, 29, 193},
+        {0x87e85961774f42b2ull, 6, 6, 5, 0, 29, 193}, {0x8b940d8abc08b5a0ull, 6, 10, 9, 0, 29, 193}, {0x8c2c8ce1e27011f5ull, 6, 6, 5, 0, 29, 193},
+        {0x9523e36f1928f948ull, 6, 7, 6, 0, 29, 193}, {0x9c0209dad90fe366ull, 6, 5, 4, 0, 29, 193}, {0xa1bb538cad506b4aull, 6, 12, 11, 0, 29, 193},
+        {0xa590aa54200a6c11ull, 6, 3, 2, 0, 29, 193}, {0xa5983016d929244full, 6, 13, 12, 0, 29, 193}, {0xa81c5fab5e01f5c0ull, 6, 10, 9, 0, 29, 193},
+        {0xae8997f5cbc80c99ull, 6, 6, 5, 0, 29, 193}, {0xb0580b4a5dbece7aull, 6, 8, 7, 0, 29, 193}, {0xb0a5a5d092720b39ull, 6, 11, 10, 0, 29, 193},
+        {0xb147efe188235be3ull, 6, 5, 4, 0, 29, 193}, {0xb326858c278f71baull, 6, 7, 6, 0, 29, 193}, {0xb60d2e4e922e1611ull, 6, 4, 3, 0, 29, 193},
+        {0xb9bf8116f3752a85ull, 6, 7, 6, 0, 29, 193}, {0xbd83035c9bd391b5ull, 6, 4, 3, 0, 29, 193}, {0xc5164c5bb3cbef64ull, 6, 5, 4, 0, 29, 193},
+        {0xc5efcd931f46b789ull, 6, 11, 10, 0, 29, 193}, {0xc93140f9f6f7f69cull, 6, 11, 10, 0, 29, 193}, {0xd18ebb2705a702b3ull, 6, 4, 3, 0, 29, 193},
+        {0xd6cd365d28dfc456ull, 6, 5, 4, 0, 29, 193}, {0xd7c3c17e9ea573acull, 6, 5, 4, 0, 29, 193}, {0xd8d9e3a56e1c1a52ull, 6, 6, 5, 0, 29, 193},
+        {0xdc18a9c55e8eaae3ull, 6, 4, 4, 0, 29, 193}, {0xdc30795bc019a9d4ull, 6, 7, 6, 0, 29, 193}, {0xe07e2e3f8977d56cull, 6, 8, 7, 0, 29, 193},
+        {0xe4927f584d8686a5ull, 6, 5, 5, 0, 29, 193}, {0xed66740cade49102ull, 6, 5, 4, 0, 29, 193}, {0xf33f6acbc16a7520ull, 6, 4, 3, 0, 29, 193},
         {0x5434b4736591befeull, 1, 0, 0, 1, 0, 0}};
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) if (t[i].key == k) return &t[i];
     return NULL;
