@@ -3991,6 +3991,20 @@ void vka_tex_pfb_commit(VkCommandBuffer cb, uint64_t fence) {
     vk.vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT | VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &b1, 0, NULL, 0, NULL);
 }
 static void dirty(int **list, int *n, int *cap, uint8_t **flag, int nslots, int id);
+// DM_VK_POOL_FB_AGE (live; default 8 where DM_VK_TBUF_SHADOW works, 0 elsewhere): a buffer texture read through the pool gets an image of its own only once it has been read for
+// that many frames. Persona 3 Reload registers a 1 MiB window of its bone ring for nearly every skinned draw; the draw reads it over the submission's copy (vka_draw.c
+// tbuf_shadow), and the image made here for the same ID came after the draw that wanted it: 6 to 8 images and MB a frame in Tartarus (2026-12-26, Mali-G925), read by nothing
+static uint64_t g_pfb_young;   // (under g_tmu) reads that made no image for that reason
+static int pfb_young(const tex_t *t, uint64_t frame) {
+    static struct { uint64_t serial, first, last; } a[4096];
+    if (t->d.target != NVN_TEXTURE_TARGET_BUFFER) return 0;
+    int age = VKA_ENV("DM_VK_POOL_FB_AGE", V.lin_img ? 8 : 0);
+    if (age <= 0) return 0;
+    typeof(a[0]) *e = &a[(t->serial * 0x9e3779b97f4a7c15ull) >> 52];
+    if (e->serial != t->serial || frame - e->last > 60) { e->serial = t->serial; e->first = frame; }
+    e->last = frame;
+    return frame - e->first < (uint64_t)age;
+}
 // Texture ID id was read through the pool (caller holds g_tmu)
 static void pfb_hit(int id, uint64_t frame, uint64_t fence) {
     if (id <= 0 || (uint32_t)id >= g_ntex_slots) return;   // PEANUTS(upstream-candidate)
@@ -4000,6 +4014,7 @@ static void pfb_hit(int id, uint64_t frame, uint64_t fence) {
     smap_ent *se = map_get(e->t.serial); vka_img *im = se ? se->im : NULL;
     if (im) { if (im->last_frame < frame) im->last_frame = frame; if (im->last_fence < fence) im->last_fence = fence; }
     if (im && !(g_pfb_st[id] & PFB_NULL)) return;   // (its slot names its image)
+    if (!im && pfb_young(&e->t, frame)) { g_pfb_young++; return; }
     if (!(g_pfb_st[id] & PFB_WANT)) { g_pfb_st[id] |= PFB_WANT; g_pfb_wants++; }
     dirty(&g_tdirty, &g_ntd, &g_tdcap, &g_tdflag, 1 << 20, id);
 }
@@ -4015,8 +4030,8 @@ static void pfb_consume_locked(void) {
     }
     if (g_pfb_nrb >= g_pfb_logged + 1800 || (g_pfb_nrb && !g_pfb_logged)) {
         g_pfb_logged = g_pfb_nrb;
-        VLOG("texture pool reads: %llu readbacks (%llu put off, every slot waiting), %llu IDs read in them, %llu slots made for a read (%llu images made, %.1f MiB, %llu of them for an ID made before: evicted and read again)",
-             (unsigned long long)g_pfb_nrb, (unsigned long long)g_pfb_skip, (unsigned long long)g_pfb_hits, (unsigned long long)g_pfb_wants, (unsigned long long)g_pfb_made, g_pfb_made_b / 1048576.0, (unsigned long long)g_pfb_again);
+        VLOG("texture pool reads: %llu readbacks (%llu put off, every slot waiting), %llu IDs read in them, %llu slots made for a read (%llu images made, %.1f MiB, %llu of them for an ID made before: evicted and read again), %llu reads of short-lived buffer textures made none (DM_VK_POOL_FB_AGE)",
+             (unsigned long long)g_pfb_nrb, (unsigned long long)g_pfb_skip, (unsigned long long)g_pfb_hits, (unsigned long long)g_pfb_wants, (unsigned long long)g_pfb_made, g_pfb_made_b / 1048576.0, (unsigned long long)g_pfb_again, (unsigned long long)g_pfb_young);
     }
 }
 
