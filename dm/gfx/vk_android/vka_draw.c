@@ -1909,9 +1909,9 @@ static VkBufferView tbuf_view(const vka_shader *sh, int tid, const vka_res *r, i
 // submission's first window makes a block (its own host memory, laid out as the guest range), a page is copied into it at its first use in the submission, and a texture is
 // a VK_EXT_image_drm_format_modifier linear image whose plane starts at its first element in the block: nothing recorded, no pass ended, no pages write-protected.
 // The bytes are the CPU's when the draw is recorded, as before (not read in place when the GPU runs: the note on DM_VK_TBUF_COPY above). Refused (the image of its own, as before): not a
-// plain colour format of the shader's class, more than TSH_BYTES, a start off the 64-byte alignment a linear image has, a texture in use for more than TSH_AGE frames (uploaded once and
+// plain colour format of the shader's class, more than TSH_BYTES, a texture in use for more than TSH_AGE frames (uploaded once and
 // followed by its pages is cheaper then), no block free. A GPU write recorded since the block was started over the window starts another block
-enum { TSH_BYTES = 1 << 20, TSH_SPAN = 2 << 20, TSH_PAGE = 4096, TSH_ROW = 16384, TSH_N = 48, TSH_IMG = 96, TSH_AGE = 8 };
+enum { TSH_BYTES = 1 << 20, TSH_SPAN = 2 << 20, TSH_PAGE = 4096, TSH_ROW = 16384, TSH_N = 96, TSH_IMG = 256, TSH_AGE = 8, TSH_HEAD = 64 << 10 };
 typedef struct { uint32_t off, elems; VkFormat f; VkImage img; VkImageView v; } tsh_img;
 typedef struct { VkDeviceMemory mem; uint8_t *p; uint64_t lo, sub, fence, seq; int ni; tsh_img im[TSH_IMG]; uint8_t have[TSH_SPAN / TSH_PAGE]; } tsh_blk;
 static tsh_blk *g_tsh[TSH_N];
@@ -1931,7 +1931,7 @@ static struct { int tid; uint8_t dim; VkImageView v; VkFormat f; } g_tsh_memo[32
 static void tsh_free_imgs(tsh_blk *b) { for (int i = 0; i < b->ni; i++) { vk.vkDestroyImageView(V.dev, b->im[i].v, NULL); vk.vkDestroyImage(V.dev, b->im[i].img, NULL); } b->ni = 0; }
 static tsh_blk *tsh_block(uint64_t addr, uint64_t n) {   // the submission's block that holds the window, or a free one started for it
     uint64_t done = vka_done(); tsh_blk *b = NULL;
-    for (int i = 0; i < g_ntsh; i++) { tsh_blk *c = g_tsh[i]; if (c->sub == g_tbc_sub && addr >= c->lo && addr + n <= c->lo + TSH_SPAN && !vka_tex_gw_since(addr, n, c->seq)) return c; }
+    for (int i = 0; i < g_ntsh; i++) { tsh_blk *c = g_tsh[i]; if (c->sub == g_tbc_sub && c->ni < TSH_IMG && addr >= c->lo && !((addr - c->lo) & 63) && addr + n <= c->lo + TSH_SPAN && !vka_tex_gw_since(addr, n, c->seq)) return c; }
     for (int i = 0; i < g_ntsh && !b; i++) if (g_tsh[i]->fence <= done && g_tsh[i]->sub != g_tbc_sub) b = g_tsh[i];
     if (!b) {
         if (g_ntsh == TSH_N || !(b = calloc(1, sizeof *b))) return NULL;
@@ -1944,7 +1944,7 @@ static tsh_blk *tsh_block(uint64_t addr, uint64_t n) {   // the submission's blo
         b->p = p; memset(p, 0, (size_t)ai.allocationSize); vka_mem_grew(ai.allocationSize); g_tsh[g_ntsh++] = b;
     }
     if (b->ni > TSH_IMG / 2) tsh_free_imgs(b);   // (the GPU is done with the block)
-    b->lo = addr & ~0xffffull; b->sub = g_tbc_sub; b->seq = vka_tex_gw_seq(); memset(b->have, 0, sizeof b->have); g_tsh_n[3]++;
+    b->lo = (addr & ~0xffffull) + (addr & 63); b->sub = g_tbc_sub; b->seq = vka_tex_gw_seq(); memset(b->have, 0, sizeof b->have); g_tsh_n[3]++;
     return b;
 }
 static int tsh_fill(tsh_blk *b, uint64_t addr, uint64_t n) {   // the window's pages the block does not hold yet
@@ -1983,6 +1983,16 @@ static VkImageView tsh_image(tsh_blk *b, uint32_t off, uint32_t elems, const vka
     b->im[b->ni++] = x; g_tsh_n[1]++;
     return x.v;
 }
+// DM_VK_TBUF_HEAD (live; default 1): the ring of bones. Its windows are all of 65,536 RGBA32F elements, whatever the draw reads: only their first TSH_HEAD bytes (1,365 bones of three
+// rows) are copied, where the guest's memory is slow to read. A window is taken for one of a ring when another texture of that size started elsewhere in the same 4 MiB within 60 frames
+static int tsh_ring(uint64_t addr, uint64_t serial, uint64_t fr) {
+    static struct { uint64_t key, addr, serial, fr, ring; } t[32];
+    const uint64_t key = (addr >> 22) + 1; typeof(t[0]) *e = &t[key & 31];
+    if (e->key != key || fr - e->fr > 60) { memset(e, 0, sizeof *e); e->key = key; e->addr = addr; e->serial = serial; }
+    else if (e->addr != addr && e->serial != serial) { e->ring = fr + 60; e->addr = addr; e->serial = serial; }
+    e->fr = fr;
+    return e->ring > fr;
+}
 static int tsh_format(const vka_fmt *f) {   // the device samples a linear image of it (asked once a format)
     static struct { VkFormat f; int ok; } seen[32]; static int ns;
     for (int i = 0; i < ns; i++) if (seen[i].f == f->view) return seen[i].ok;
@@ -2002,10 +2012,11 @@ static VkImageView tbuf_shadow(int tid, uint8_t dim, VkFormat *fmt) {   // VK_NU
     uint64_t n = (uint64_t)elems * f.bpb, fr = vka_frame();
     int want = dim & DMSH_VK_DIM_SINT ? 2 : dim & DMSH_VK_DIM_UINT ? 1 : 0, a = (int)tsh_slot(serial);
     if (g_tsh_age[a].serial != serial) { memset(&g_tsh_age[a], 0, sizeof g_tsh_age[a]); g_tsh_age[a].serial = serial; g_tsh_age[a].first = fr; }
-    int no = want != f.kind ? 0 : n > TSH_BYTES ? 1 : (addr & 63) ? 2 : fr - g_tsh_age[a].first >= TSH_AGE && fr >= g_tsh_age[a].until ? 3 : !tsh_format(&f) ? 4 : -1;
+    int no = want != f.kind ? 0 : n > TSH_BYTES ? 1 : (addr & 3) ? 2 : fr - g_tsh_age[a].first >= TSH_AGE && fr >= g_tsh_age[a].until ? 3 : !tsh_format(&f) ? 4 : -1;
     if (no < 0) {
+        const uint64_t cn = n == TSH_BYTES && f.bpb == 16 && fr - g_tsh_age[a].first < TSH_AGE && tsh_ring(addr, serial, fr) && VKA_ENV("DM_VK_TBUF_HEAD", 1) ? TSH_HEAD : n;
         tsh_blk *b = tsh_block(addr, n);
-        if (b && tsh_fill(b, addr, n) && (v = tsh_image(b, (uint32_t)(addr - b->lo), elems, &f))) b->fence = vka_fence_last() + 1;
+        if (b && tsh_fill(b, addr, cn) && (v = tsh_image(b, (uint32_t)(addr - b->lo), elems, &f))) b->fence = vka_fence_last() + 1;
         if (v && VKA_ENV("DM_VK_TBUF_SHADOW", 1) == 2) {   // the check: are the window's first bytes (the draw's own bones) still those the block holds
             static uint8_t t[4096]; static uint64_t nc, nd; uint64_t m = n < sizeof t ? n : sizeof t; nc++;
             if (cpu_read(addr, t, (size_t)m) && memcmp(t, b->p + (addr - b->lo), (size_t)m)) { uint32_t o = 0; while (t[o] == b->p[addr - b->lo + o]) o++; if (++nd <= 40 || !(nd & 255)) VLOG("buffer texture window %#llx: byte %u differs from the submission's copy (%llu of %llu windows; frame %llu)", (unsigned long long)addr, o, (unsigned long long)nd, (unsigned long long)nc, (unsigned long long)fr); }
