@@ -360,6 +360,11 @@ DM_VK_ADPF_SPAN	developer	Diagnostics			text			both
 DM_VK_AFF_ALL	developer	Diagnostics			text			both						
 DM_VK_AFF_REPLAY	developer	Diagnostics			text			both						
 DM_VK_ALIASE	developer	Diagnostics			text			both						
+DM_VK_ARM_DEPTH_TRIM	developer	Graphics			text			both						
+DM_VK_ARM_NO_OPT	developer	Graphics			text			both						
+DM_VK_ARM_POOL_ZERO	developer	Diagnostics			text			both						
+DM_VK_ARM_SEED	developer	Graphics			text			both						
+DM_VK_ARM_TRACE	developer	Diagnostics			text			both						
 DM_VK_B2T_MIRROR	developer	Graphics			text			both						
 DM_VK_B2T_NOW	developer	Graphics			text			both						
 DM_VK_B2T_SLOTS	developer	Graphics			text			both						
@@ -380,6 +385,7 @@ DM_VK_CLASSIC_RP	advanced	Performance	Classic render passes		toggle			game		Game
 DM_VK_COALESCE_PCT	developer	Graphics			text			both						
 DM_VK_COMPILE_TRACE	developer	Diagnostics			text			both						
 DM_VK_COPYLOG	developer	Diagnostics			text			both						
+DM_VK_CPUSAMP	developer	Diagnostics			text			both						
 DM_VK_CRT	developer	Graphics			text			both						
 DM_VK_CRT_LINES	developer	Graphics			text			both						
 DM_VK_CS_ASYNC	developer	Graphics			text			both						
@@ -409,6 +415,7 @@ DM_VK_DRAW_SKIP_KEY	developer	Diagnostics			text			both
 DM_VK_DRIVER	advanced	Graphics	GPU driver		toggle			game		Settings > GPU driver				
 DM_VK_DRV_MEMO	developer	Memory			text			both						
 DM_VK_DRV_STAMP	developer	Graphics			text			both						
+DM_VK_DS_ASPECT	developer	Graphics			text			both						
 DM_VK_DS_PASS	developer	Diagnostics			text			both						
 DM_VK_DYN_FILTER	developer	Diagnostics			text		On; 0 (off) with Qualcomm's driver before 512.800	both						
 DM_VK_EAGER_TEX	developer	Diagnostics			text			both						
@@ -457,6 +464,7 @@ DM_VK_GSR2_TUNE	developer	Diagnostics			text			both
 DM_VK_GS_CLAIM	developer	Graphics			text			both						
 DM_VK_GS_FILL	developer	Graphics			text		1 with Qualcomm's driver, 0 with others	both						
 DM_VK_GS_SPV	internal	Diagnostics			text			both						test harness
+DM_VK_GS_VS	developer	Graphics			text			both						
 DM_VK_GUEST_FPCR	developer	Diagnostics			text			both						
 DM_VK_GW_SORT_KEEP	developer	Graphics			text			both						
 DM_VK_HANG_EXIT	developer	Graphics			text			both						
@@ -530,6 +538,7 @@ DM_VK_PLACE_JOIN_MB	developer	Diagnostics			text			both
 DM_VK_PLACE_PART_MB	developer	Diagnostics			text			both						
 DM_VK_PLACE_SHADER_POOLS	developer	Memory			text			both						
 DM_VK_POOL_FB	developer	Memory			text			both						
+DM_VK_POOL_FB_AGE	developer	Memory			text			both						
 DM_VK_POOL_SLOT_BIND	developer	Diagnostics			text			both						
 DM_VK_PREFAULT	developer	Diagnostics			text			both						
 DM_VK_PRESENT_BY_STORAGE	developer	Graphics			text			both						
@@ -580,6 +589,7 @@ DM_VK_RELEASE_PART	developer	Graphics			text			both
 DM_VK_REMAP_SPV	internal	Diagnostics			text			both						test harness
 DM_VK_REPLAY_NICE	developer	Graphics			text			both						
 DM_VK_ROWS	developer	Graphics			text			both						
+DM_VK_RPEND_LOG	developer	Diagnostics			text			both						
 DM_VK_RP_AREA	developer	Graphics			text			both						
 DM_VK_RSCALE_BALANCED	developer	Graphics			text			both						
 DM_VK_RSCALE_NATIVE	developer	Graphics			text			both						
@@ -592,6 +602,7 @@ DM_VK_RS_NOHELP	developer	Graphics			text			both
 DM_VK_RS_STORAGE	developer	Graphics			text			both						
 DM_VK_RT_LOG	developer	Diagnostics			text			both						
 DM_VK_RT_LOG_LINES	developer	Diagnostics			text			both						
+DM_VK_RT_SERIAL	developer	Graphics			text			both						
 DM_VK_SAMP_LOG	developer	Diagnostics			text			both						
 DM_VK_SAMP_SLOTS	developer	Diagnostics			text			both						
 DM_VK_SB_GW	developer	Diagnostics			text		1 (on) for every game	both						
@@ -631,9 +642,12 @@ DM_VK_TABLE_PREMAKE	developer	Graphics			text			both
 DM_VK_TBUF	developer	Graphics			text			both						
 DM_VK_TBUF_COPY	developer	Graphics			text		Per profile: 0 (off) when the game profile sets tbuf_copy off, 1 (on) otherwise	both						
 DM_VK_TBUF_GW	developer	Graphics			text			both						
+DM_VK_TBUF_HEAD	developer	Graphics			text			both						
 DM_VK_TBUF_IDLIST	developer	Graphics			text		1 (on) for every game	both						
+DM_VK_TBUF_INPASS	developer	Diagnostics			text			both						
 DM_VK_TBUF_LOG	developer	Diagnostics			text			both						
 DM_VK_TBUF_RANGES	developer	Graphics			text			both						
+DM_VK_TBUF_SHADOW	developer	Graphics			text			both						
 DM_VK_TBUF_STATIC	developer	Graphics			text		1: on for every game; 0 copies every submission	both						
 DM_VK_TBUF_SWEEP	developer	Graphics			text			both						
 DM_VK_TBUF_UNBOUND	developer	Graphics			text			both						

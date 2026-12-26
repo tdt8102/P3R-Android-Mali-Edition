@@ -1,6 +1,42 @@
 # P3R on Arm Immortalis G925
 
-## Handoff, 2026-12-22 (read this first)
+## Status, 2026-12-26 (read this first)
+
+Phone: iQOO V2507A (Mali-G925), PanVK faux123 v2.0.0, 3D resolution 50 %, lowest Unreal presets. Branch `mali-g925-30fps`. The goal is a steady 30 fps with
+less heat. The game is playable: title, dorm, school, Tartarus floors, fights and saving work. All numbers below are from this phone and this driver only.
+
+### Done
+
+| What | Switch | Result |
+|---|---|---|
+| A new buffer texture no longer ends the open pass | `DM_VK_TBUF_INPASS` | Tartarus entrance 15.9 to 20.4 fps, GPU 57.7 to 44.0 ms (25 Dec) |
+| Cube shadows without PanVK's emulated geometry shaders | `DM_VK_GS_VS` | with the two rows around it, fights went from 12-15 to about 19-30 fps (25 Dec, different fights) |
+| Short-lived buffer textures read over one copy a submission | `DM_VK_TBUF_SHADOW`, `DM_VK_TBUF_HEAD` | see above; not measured apart |
+| Passes go on at the same targets and at lights that sample depth | `DM_VK_RT_SERIAL`, `DM_VK_DS_ASPECT` | entrance: about 93 to 60 passes a frame, GPU p50 28.3 to 27.6 ms |
+| No 1 MiB image for a short-lived buffer texture read through the pool | `DM_VK_POOL_FB_AGE` | floor 11 standing: 26.4 to 30.1 fps, recording 37.2 to 23.8 ms |
+| One-frame white flashes of the 3D view | `DM_VK_GS_VS=1` leaves the volume writes on the geometry shader | written for 11 flashes in 125 s seen before it; no recording was made after it |
+
+- Exploring now mostly holds 29 to 30 fps, at Android thermal status 0 to 1.
+- The full shader library (32,254 of 32,285 shaders) replaces the 1,914 of the first pack: no draw is skipped for a missing shader.
+- Add-on content, a romfs translation mod and a save from a Switch load. A save goes into another slot when the slot name inside it is changed to the new file name
+  of the same length. Put it in with the game closed: a running game writes its working copy over the folder.
+- The renderer changes write nothing new to storage.
+
+### Not done
+
+- **Fights still drop to 21-28 fps.** The GPU is the limit: p50 34 to 37 ms, p90 about 68 ms. This is the next target.
+- **Single frames of 100 to 300 ms around scene changes.** Cause not looked for yet.
+- **The GPU hang is worked around, not fixed.** `DM_VK_ARM_POOL_ZERO=3` in the per-game env file makes compute shaders read texture and sampler slot 0. Suspect, from
+  reading the code only: `mtl_tex_release` in `vka_tex.c` frees an image without rewriting its pool slot, which `img_evict_locked` does.
+- **The phone's env file also skips the point-light cube shadows** (`DM_VK_SKIP_FS`, `DM_VK_DRAW_SKIP_KEY`), so those shadows are missing. Whether they can come back
+  now that their geometry shaders are not emulated is not measured. The two settings are not defaults of the code.
+- **Heat.** At thermal status 2 a still scene fell from about 19 to 12.8 fps (25 Dec). Not measured with the current build, nor is a session of an hour or more.
+- **RAM in long sessions.** Images grew from 1.6 to 1.8 GB in about six minutes of play; whether that levels off is not known.
+- **Below 50 % 3D resolution** the picture gets a white haze in Tartarus. Cause unknown.
+- **Translation mod:** two dialog lines nearly touch, and a speaker's first and last name have no space between them. This is in the mod's font and text.
+- **Not run:** the stock Mali driver, other phones, and the Android readiness tests on this branch.
+
+## Handoff, 2026-12-22 (history: the state before the workaround)
 
 **State.** With PanVK faux123 the game now boots, renders and reaches gameplay loading. Every normal run then ends in a GPU hang (translation fault) 62–77 s after start; with all compute dispatches dropped it does not. So a compute dispatch is the suspect. Gameplay with correct graphics is still unverified.
 
